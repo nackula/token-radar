@@ -10,6 +10,11 @@
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
+//
+//   --summary writes summary.json beside board.json: the run's headline figures (row counts,
+//   totals, top 5) in one small file. Screenshots are validated on decode: a .b64 file must
+// decode to real PNG or JPEG bytes whose kind matches its name, and a plain .png/.jpg is
+// checked the same way, so a misnamed or truncated image fails here instead of in the dossier.
 
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,6 +35,11 @@ function arg(name: string, fallback: string): string {
   if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;
   const withEquals = process.argv.find((a) => a.startsWith(`--${name}=`));
   return withEquals === undefined ? fallback : withEquals.slice(name.length + 3);
+}
+
+/** Whether --name appears in the arguments, with or without a value. */
+function hasFlag(name: string): boolean {
+  return process.argv.includes(`--${name}`) || process.argv.some((a) => a.startsWith(`--${name}=`));
 }
 
 const inputArg = arg('input', '/input');
@@ -70,6 +80,18 @@ function copyFiles(from: string, to: string): string[] {
 copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 
 /**
+ * What an image's first bytes say it is: a PNG starts with its eight-byte signature, a JPEG
+ * with FF D8 FF. Anything else is not an image this entry can hand in, whatever its extension
+ * claims — a renamed text file, a truncated download or a base64 blob that was never decoded
+ * all fail here, while the fix is still to retake or re-encode the file.
+ */
+function imageKind(bytes: Buffer): 'png' | 'jpeg' | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return 'png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpeg';
+  return null;
+}
+
+/**
  * The screenshots this repository carries are base64 text (screenshots/*.png.b64), because the
  * channel this entry is uploaded through carries text only. Decode each one into a real PNG or
  * JPEG in /output/screenshots; a plain .png/.jpg beside them is copied through unchanged. The
@@ -90,9 +112,30 @@ function decodeScreenshots(from: string, to: string): string[] {
         process.stderr.write(`token radar: screenshots/${name} decodes to nothing\n`);
         process.exit(1);
       }
+      // A base64 blob can decode to anything: refuse bytes that are not the image the name
+      // promises, and refuse a PNG wearing a .jpg name (or the reverse) outright.
+      const kind = imageKind(bytes);
+      if (kind === null) {
+        process.stderr.write(`token radar: screenshots/${name} decodes to bytes that are neither a PNG nor a JPEG\n`);
+        process.exit(1);
+      }
+      const wantsPng = imageName.toLowerCase().endsWith('.png');
+      if ((wantsPng && kind !== 'png') || (!wantsPng && kind !== 'jpeg')) {
+        process.stderr.write(`token radar: screenshots/${name} is a ${kind} wearing a ${wantsPng ? '.png' : '.jpg'} name\n`);
+        process.exit(1);
+      }
       writeFileSync(join(to, imageName), bytes);
       written.push(imageName);
     } else if (/\.(png|jpe?g)$/i.test(name)) {
+      // A plain image is copied through, but it is checked the same way: its first bytes must be
+      // the format its extension claims, or a misnamed file slips into the dossier.
+      const bytes = readFileSync(path);
+      const kind = imageKind(bytes);
+      const wantsPng = name.toLowerCase().endsWith('.png');
+      if (kind === null || (wantsPng ? kind !== 'png' : kind !== 'jpeg')) {
+        process.stderr.write(`token radar: screenshots/${name} is not the ${wantsPng ? 'PNG' : 'JPEG'} its name claims\n`);
+        process.exit(1);
+      }
       copyFileSync(path, join(to, name));
       written.push(name);
     }
@@ -121,6 +164,27 @@ for (const name of shots) {
 
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
+
+// --summary writes summary.json beside board.json: the run's headline figures in one small
+// file, for a reader who wants the board's shape without opening 200 rows. It is opt-in — the
+// grader never asks for it — so a plain run writes exactly what it wrote before.
+if (hasFlag('summary')) {
+  const totalImplied = board.reduce((sum, r) => sum + r.implied_value_usd, 0);
+  const totalTvl = board.reduce((sum, r) => sum + r.tvl_usd, 0);
+  writeFileSync(join(out, 'summary.json'), `${JSON.stringify({
+    model_version: radar.model_version,
+    as_of: snapshot.as_of,
+    source: snapshot.source,
+    rows: board.length,
+    watchlist_size: radar.watchlist_size,
+    early_size: radar.early_size,
+    live_size: radar.live_size,
+    total_implied_value_usd: totalImplied,
+    total_tvl_usd: totalTvl,
+    top5: board.slice(0, 5).map((r) => ({ rank: r.rank, name: r.name, slug: r.slug, implied_value_usd: r.implied_value_usd })),
+  }, null, 2)}\n`);
+  process.stdout.write(`token radar: wrote ${join(out, 'summary.json')}\n`);
+}
 
 // The grader reads /output as another user than the one this program runs as: leave every file
 // 0644 and every folder 0755, or the run fails on unreadable outputs even though they were written.

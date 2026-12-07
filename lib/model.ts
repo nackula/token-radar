@@ -16,13 +16,31 @@
 //   growthMult   = 1 + (growth / 100) x 0.5
 //   maturity     = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age_days unknown: 365)
 //   breadth      = 1 + 0.05 x min(chains - 1, 4)            (multi-chain distribution, at most 1.20)
-//   implied      = max(1, round(base x growthMult x maturity x breadth))
+//   momentum     = 1 + clamp(chainMomentum, -10, 10) / 100 x 0.2
+//                  (the protocol's chains are gaining or losing TVL this week, at most 0.98..1.02)
+//   implied      = max(1, round(base x growthMult x maturity x breadth x momentum))
 //
 // The medians come from the snapshot itself: Lending's live tokens trade near 0.13x TVL, Dexs near
 // 0.34x, Yield near 0.19x, so a lending protocol's TVL is worth less per dollar than a DEX's. A
 // category with fewer than three live-token comparables falls back to the whole snapshot's median
 // (0.223x here), and the clamp keeps a thin or noisy category from stretching the board. No protocol
 // name is ever special-cased: the same function scores every row.
+//
+// The momentum term is the one factor that looks sideways instead of at the protocol itself. Every
+// chain in the snapshot gets a weekly momentum — the median seven-day change of the protocols
+// deployed on it — and a protocol inherits the mean of its chains' medians, clamped to +/-10 per
+// cent and weighted by 0.2, so the factor can only move a row by 0.98..1.02. The reasoning is that
+// a launch lands into an ecosystem, not a vacuum: a protocol whose chains are gaining TVL this
+// week launches into rising attention and rising liquidity, while the same TVL on chains that are
+// shrinking launches into a headwind. The bound is deliberate. Momentum is the weakest signal in
+// the model on purpose: it can break a near-tie between two protocols the comps, growth and
+// maturity terms score almost equally, but it can never lift a weak protocol over a strong one, and
+// it can never move the top of the board, where the gaps between rows are tens of per cent. A
+// chain with fewer than three protocols reporting a change carries no momentum at all, and a
+// protocol on chains with no momentum record scores exactly 1.00 — silence is neutral, never a
+// penalty. The median, not the mean, keeps one protocol's blowout week from dragging its whole
+// chain with it, and the factor is computed from the same sealed snapshot as everything else, so
+// the board stays reproducible from the input alone.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -61,6 +79,12 @@ export interface ModelConstants {
   comp_clamp_high: number;
   breadth_step: number;
   breadth_max_extra_chains: number;
+  /** Weight of the ecosystem-momentum term: 0.2 keeps the factor inside 0.98..1.02. */
+  momentum_weight: number;
+  /** The momentum mean is clamped to +/- this many per cent before weighting. */
+  momentum_cap_pct: number;
+  /** A chain needs this many protocols reporting a change before it carries momentum. */
+  momentum_min_chain_n: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -76,6 +100,9 @@ export const MODEL: ModelConstants = {
   comp_clamp_high: 1.0,
   breadth_step: 0.05,
   breadth_max_extra_chains: 4,
+  momentum_weight: 0.2,
+  momentum_cap_pct: 10,
+  momentum_min_chain_n: 3,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
@@ -118,6 +145,7 @@ export interface BoardRow {
     growth_multiplier: number;
     maturity_multiplier: number;
     breadth_multiplier: number;
+    momentum_multiplier: number;
     age_days: number | null;
   };
   farm_steps: string[];
@@ -141,6 +169,7 @@ export interface RadarRow {
   growth_multiplier: number;
   maturity_multiplier: number;
   breadth_multiplier: number;
+  momentum_multiplier: number;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -161,6 +190,13 @@ export interface CompRow {
   multiple: number;
 }
 
+/** One chain-momentum row: a chain's weekly median change and how many protocols set it. */
+export interface ChainMomentumRow {
+  chain: string;
+  median_change_7d_pct: number;
+  protocols: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, the comps and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -174,6 +210,8 @@ export interface RadarData {
   live_size: number;
   comps: CompRow[];
   global_multiple: number;
+  /** Every chain that carries momentum, strongest weekly median first. */
+  chains: ChainMomentumRow[];
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -251,13 +289,76 @@ export function breadthMultiplier(chains: string[], model: ModelConstants): numb
   return 1 + extra * model.breadth_step;
 }
 
+/** One chain's weekly momentum: the median 7-day change of the protocols deployed on it. */
+export interface ChainMomentum {
+  /** Median change_7d per chain, in per cent; only chains with enough observations are listed. */
+  byChain: Map<string, number>;
+  /** How many protocols set each chain's median. */
+  counts: Map<string, number>;
+}
+
+/**
+ * The snapshot's chain momentum: for every chain, the median seven-day change of the protocols
+ * that run on it. A chain's momentum is the market's own verdict on where TVL is moving this
+ * week, read off the same snapshot the board is scored from — no outside price feed, no
+ * hand-written list of "hot" chains. Chains with fewer than `momentum_min_chain_n` protocols
+ * reporting a change carry no momentum (0): a single protocol's week must not stand in for a
+ * whole ecosystem. The median, not the mean, keeps one protocol's blowout week from dragging
+ * its chain with it.
+ */
+export function buildChainMomentum(snapshot: Snapshot, model: ModelConstants): ChainMomentum {
+  const changes = new Map<string, number[]>();
+  for (const p of snapshot.protocols) {
+    if (p.change_7d === null || !Number.isFinite(p.change_7d)) continue;
+    for (const chain of p.chains) {
+      const list = changes.get(chain) ?? [];
+      list.push(p.change_7d);
+      changes.set(chain, list);
+    }
+  }
+  const byChain = new Map<string, number>();
+  const counts = new Map<string, number>();
+  for (const [chain, list] of changes) {
+    if (list.length < model.momentum_min_chain_n) continue;
+    const m = median(list);
+    if (m === null) continue;
+    byChain.set(chain, m);
+    counts.set(chain, list.length);
+  }
+  return { byChain, counts };
+}
+
+/**
+ * A protocol's ecosystem-momentum multiplier: the mean of its chains' weekly medians, clamped
+ * to +/- `momentum_cap_pct` per cent, then weighted by `momentum_weight`. A protocol live on
+ * chains whose TVL is growing this week is worth slightly more than the same TVL on chains that
+ * are shrinking; the clamp and the 0.2 weight bound the factor to 0.98..1.02, so momentum can
+ * break a near-tie between two otherwise equal protocols but can never override the comps
+ * calibration, the growth term or the maturity term. A protocol on chains with no momentum
+ * record scores exactly 1.00.
+ */
+export function momentumMultiplier(chains: string[], momentum: ChainMomentum, model: ModelConstants): number {
+  let total = 0;
+  let n = 0;
+  for (const chain of chains) {
+    const m = momentum.byChain.get(chain);
+    if (m === undefined) continue;
+    total += m;
+    n++;
+  }
+  if (n === 0) return 1;
+  const mean = clamp(total / n, -model.momentum_cap_pct, model.momentum_cap_pct);
+  return 1 + (mean / 100) * model.momentum_weight;
+}
+
 /** The multipliers and the implied value one protocol gets under `model`. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   comps: Comps,
+  momentum: ChainMomentum,
   model: ModelConstants,
-): { implied: number; catMultiple: number; compsUsed: number; growthPct: number; growthMult: number; maturityMult: number; breadthMult: number; age: number | null } {
+): { implied: number; catMultiple: number; compsUsed: number; growthPct: number; growthMult: number; maturityMult: number; breadthMult: number; momentumMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
@@ -266,9 +367,10 @@ export function impliedValue(
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const { multiple: catMultiple, compsUsed } = categoryMultiple(protocol.category, comps, model);
   const breadthMult = breadthMultiplier(protocol.chains, model);
+  const momentumMult = momentumMultiplier(protocol.chains, momentum, model);
   const base = protocol.tvl_usd * catMultiple;
-  const implied = Math.max(1, Math.round(base * growthMult * maturityMult * breadthMult));
-  return { implied, catMultiple, compsUsed, growthPct, growthMult, maturityMult, breadthMult, age };
+  const implied = Math.max(1, Math.round(base * growthMult * maturityMult * breadthMult * momentumMult));
+  return { implied, catMultiple, compsUsed, growthPct, growthMult, maturityMult, breadthMult, momentumMult, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -300,6 +402,10 @@ export interface BoardSummary {
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const comps = buildComps(snapshot);
+  // Chain momentum is computed once for the whole snapshot and shared by every row: the medians
+  // are a property of the snapshot, not of any one protocol, and recomputing them per row would
+  // be the same numbers at two hundred times the cost.
+  const momentum = buildChainMomentum(snapshot, model);
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot, but the
@@ -317,7 +423,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const v = impliedValue(p, snapshot.as_of, comps, model);
+    const v = impliedValue(p, snapshot.as_of, comps, momentum, model);
     return { p, ...v };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
@@ -346,6 +452,10 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
       breadth_multiplier: round4(s.breadthMult),
+      // Full precision on the momentum factor is unnecessary — it is already bounded to
+      // 0.98..1.02 — but the dashboard recomputes the row from these multipliers, so it is
+      // rounded to the same four decimals as its siblings rather than dropped.
+      momentum_multiplier: round4(s.momentumMult),
       age_days: s.age,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
@@ -476,8 +586,7 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
 }
 
 /** The comparables table the dashboard shows: one row per category with enough comps. */
-export function compRows(snapshot: Snapshot, model: ModelConstants = MODEL): { rows: CompRow[]; globalMultiple: number } {
-  const comps = buildComps(snapshot);
+export function compRows(snapshot: Snapshot, model: ModelConstants = MODEL): { rows: CompRow[]; globalMultiple: number } {  const comps = buildComps(snapshot);
   const globalMultiple = clamp(median(comps.global) ?? 0.2, model.comp_clamp_low, model.comp_clamp_high);
   const rows: CompRow[] = [];
   for (const [category, list] of [...comps.byCategory.entries()].sort((a, b) => b[1].length - a[1].length)) {
@@ -485,6 +594,21 @@ export function compRows(snapshot: Snapshot, model: ModelConstants = MODEL): { r
     rows.push({ category, comps: list.length, multiple: round4(clamp(median(list) ?? globalMultiple, model.comp_clamp_low, model.comp_clamp_high)) });
   }
   return { rows, globalMultiple: round4(globalMultiple) };
+}
+
+/**
+ * The chain-momentum table the dashboard shows: one row per chain that carries momentum,
+ * strongest weekly median first. The same medians the model multiplies into every row, laid
+ * out so a reader can see which ecosystems are gaining and which are shrinking — and check
+ * that a protocol's momentum multiplier is the mean of its own chains' rows here, not a number
+ * from anywhere else. Chains too thin to carry momentum are absent, not zeroed: the table
+ * shows what the model actually used.
+ */
+export function chainMomentumRows(snapshot: Snapshot, model: ModelConstants = MODEL): ChainMomentumRow[] {
+  const { byChain, counts } = buildChainMomentum(snapshot, model);
+  return [...byChain.entries()]
+    .map(([chain, median_change_7d_pct]) => ({ chain, median_change_7d_pct: round4(median_change_7d_pct), protocols: counts.get(chain) ?? 0 }))
+    .sort((a, b) => b.median_change_7d_pct - a.median_change_7d_pct || (a.chain < b.chain ? -1 : a.chain > b.chain ? 1 : 0));
 }
 
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
@@ -506,6 +630,7 @@ export function radarRow(row: BoardRow): RadarRow {
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     breadth_multiplier: row.model.breadth_multiplier,
+    momentum_multiplier: row.model.momentum_multiplier,
   };
 }
 
@@ -515,6 +640,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const { rows: comps, globalMultiple } = compRows(snapshot, model);
+  const chains = chainMomentumRows(snapshot, model);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -527,6 +653,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     live_size: live.length,
     comps,
     global_multiple: globalMultiple,
+    chains,
     rows: board.map(radarRow),
     live,
   };

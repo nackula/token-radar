@@ -37,7 +37,8 @@
     var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
     var catMult = row.category_multiple === undefined ? 0.2 : row.category_multiple;
     var breadth = row.breadth_multiplier === undefined ? 1 : row.breadth_multiplier;
-    return Math.max(1, Math.round(row.tvl_usd * catMult * growthMult * maturity * breadth));
+    var momentum = row.momentum_multiplier === undefined ? 1 : row.momentum_multiplier;
+    return Math.max(1, Math.round(row.tvl_usd * catMult * growthMult * maturity * breadth * momentum));
   }
 
   function el(tag, attrs) {
@@ -121,6 +122,41 @@
       { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes. A real airdrop never asks for a fee to claim.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
       { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' }
     ].map(stepText);
+  }
+
+  // CSV export: the filtered, sorted board as a spreadsheet, so a reader can take the ranking
+  // apart without copying rows out of the page by hand. The export follows exactly what the
+  // table shows — the same filters and the same sort — and quotes any cell that carries a comma,
+  // a quote or a newline, so a protocol name can never break a column.
+  function csvCell(value) {
+    if (value === null || value === undefined) return '';
+    var s = String(value);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function boardCsv(list) {
+    var lines = [['rank', 'name', 'slug', 'category', 'chains', 'tvl_usd', 'change_7d_pct', 'age_days', 'category_multiple', 'growth_multiplier', 'maturity_multiplier', 'breadth_multiplier', 'momentum_multiplier', 'implied_value_usd'].join(',')];
+    list.forEach(function (r) {
+      lines.push([
+        r.rank, r.name, r.slug, r.category || '', (r.chains || []).join(' | '), r.tvl_usd,
+        r.change_7d === null || r.change_7d === undefined ? '' : r.change_7d,
+        r.age_days === null || r.age_days === undefined ? '' : r.age_days,
+        r.category_multiple, r.growth_multiplier, r.maturity_multiplier, r.breadth_multiplier,
+        r.momentum_multiplier === undefined ? '' : r.momentum_multiplier, r.implied_value_usd
+      ].map(csvCell).join(','));
+    });
+    return lines.join('\n') + '\n';
+  }
+  function downloadCsv() {
+    var list = sortedRows(rows());
+    var blob = new Blob([boardCsv(list)], { type: 'text/csv;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'token-radar-board-' + DATA.as_of + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
   function readHash() {
@@ -216,6 +252,7 @@
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
+      el('button', { class: 'button', type: 'button', text: 'Export CSV (' + rows().length + ')', onclick: function () { downloadCsv(); } }),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
   }
@@ -313,9 +350,9 @@
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( tvl_usd x category_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x breadth )'
+        'implied = round( tvl_usd x category_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x breadth x momentum )'
       ),
-      el('p', { class: 'sub', text: 'The category multiple is the median market-cap-to-TVL of the live-token protocols in the same category (at least ' + m.comp_min_n + ' comparables), clamped to ' + m.comp_clamp_low + '..' + m.comp_clamp_high + '; a thin category falls back to the whole snapshot\'s median of ' + DATA.global_multiple + 'x. Breadth is 1 + 0.05 per chain past the first, at most 1.20. TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' })
+      el('p', { class: 'sub', text: 'The category multiple is the median market-cap-to-TVL of the live-token protocols in the same category (at least ' + m.comp_min_n + ' comparables), clamped to ' + m.comp_clamp_low + '..' + m.comp_clamp_high + '; a thin category falls back to the whole snapshot\'s median of ' + DATA.global_multiple + 'x. Breadth is 1 + 0.05 per chain past the first, at most 1.20. Momentum is the mean of the protocol\'s chains\' weekly medians — each chain\'s median seven-day change across its protocols — clamped to +/-10 per cent and weighted by 0.2, so it can only move a row by 0.98..1.02: it breaks near-ties, it never overrides the calibration. TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' })
     );
   }
 
@@ -337,6 +374,38 @@
             el('th', { scope: 'col', text: 'Category' }),
             el('th', { scope: 'col', text: 'Live-token comps' }),
             el('th', { scope: 'col', text: 'Multiple (mcap / TVL)' })
+          )),
+          tbody
+        )
+      )
+    );
+  }
+
+  // The chain-momentum table: the same weekly medians the model multiplies into every row,
+  // laid out so a reader can see which ecosystems are gaining and which are shrinking — and
+  // check that a protocol's momentum multiplier is the mean of its own chains' rows here.
+  // Chains too thin to carry momentum are absent, not zeroed: the table shows what the model
+  // actually used. Rows are sorted strongest first; a chain's median is the median seven-day
+  // change of its protocols in this snapshot, never a number from anywhere else.
+  function momentumPanel() {
+    var list = (DATA.chains || []).slice().sort(function (a, b) { return b.median_change_7d_pct - a.median_change_7d_pct || (a.chain < b.chain ? -1 : 1); });
+    var tbody = el('tbody');
+    list.forEach(function (c) {
+      tbody.appendChild(el('tr', null,
+        el('td', null, el('b', { text: c.chain })),
+        el('td', { class: 'num', text: String(c.protocols) }),
+        el('td', { class: 'num ' + (c.median_change_7d_pct >= 0 ? 'pos' : 'neg'), text: fmtPct(c.median_change_7d_pct) })
+      ));
+    });
+    return el('section', { class: 'panel model' },
+      el('h2', { text: 'Chain momentum: where TVL is moving this week' }),
+      el('p', { class: 'sub', text: 'Each chain\'s weekly median is the median seven-day change of the protocols deployed on it in this snapshot. A protocol\'s momentum multiplier is the mean of its chains\' medians here, clamped to +/-10 per cent and weighted by 0.2, so the factor can only move a row by 0.98..1.02. Chains with fewer than ' + DATA.model.momentum_min_chain_n + ' protocols reporting a change carry no momentum and are not listed.' }),
+      el('div', { class: 'table-wrap' },
+        el('table', { class: 'comps' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Chain' }),
+            el('th', { scope: 'col', text: 'Protocols' }),
+            el('th', { scope: 'col', text: 'Median 7-day change' })
           )),
           tbody
         )
@@ -372,6 +441,7 @@
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: String(row.maturity_multiplier) })),
         el('div', null, el('span', { text: 'Breadth multiplier (' + (row.chains ? row.chains.length : 0) + ' chains)' }), el('b', { class: 'num', text: String(row.breadth_multiplier) })),
+        el('div', null, el('span', { text: 'Ecosystem momentum (' + (row.chains ? row.chains.length : 0) + ' chains)' }), el('b', { class: 'num', text: String(row.momentum_multiplier === undefined ? 1 : row.momentum_multiplier) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row, DATA.model)) + (impliedOf(row, DATA.model) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' })
@@ -392,14 +462,38 @@
     }
   }
 
+  // The Top-10 spotlight: the ten strongest implied values as cards above the table, so the
+  // answer to "what should I look at first" is visible without scrolling or sorting. Each card
+  // opens the same detail drawer as its table row, and the strip is hidden on the live-token tab,
+  // where the ranking does not apply.
+  function spotlight() {
+    var top = DATA.rows.slice().sort(function (a, b) { return b.implied_value_usd - a.implied_value_usd || (a.slug < b.slug ? -1 : 1); }).slice(0, 10);
+    return el('section', { class: 'panel spotlight', 'aria-label': 'Top 10 by implied value' },
+      el('div', { class: 'spotlight-head' },
+        el('h2', { text: 'Top 10 to watch' }),
+        el('span', { class: 'sub', text: 'The strongest implied values on the board. Select one for its model and farm plan.' })
+      ),
+      el('ol', { class: 'spotlight-list' }, top.map(function (r) {
+        return el('li', null,
+          el('button', { type: 'button', onclick: function () { openDetail(r.slug); } },
+            el('span', { class: 'spot-num', text: String(r.rank) }),
+            el('span', { class: 'spot-name', text: r.name }),
+            el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
+          )
+        );
+      }))
+    );
+  }
+
   function render() {
     app.textContent = '';
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
     shell.appendChild(lede());
     shell.appendChild(controls());
+    if (state.tab === 'pre-token') shell.appendChild(spotlight());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
-    if (state.tab === 'pre-token') { shell.appendChild(modelPanel()); shell.appendChild(compsPanel()); }
+    if (state.tab === 'pre-token') { shell.appendChild(modelPanel()); shell.appendChild(compsPanel()); shell.appendChild(momentumPanel()); }
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
     if (!dialog.isConnected) app.appendChild(dialog);

@@ -133,6 +133,21 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 8%
 .steps b { display: block; font-weight: 500; }
 .cost { color: var(--muted); font-size: 12px; font-family: var(--font-num); }
 
+.spotlight { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-4); }
+.spotlight-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--step-4); flex-wrap: wrap; }
+.spotlight-head .sub { max-width: 62ch; }
+.spotlight-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--step-3); }
+.spotlight-list button {
+  width: 100%; min-height: 88px; display: grid; gap: 2px; align-content: center; text-align: left;
+  padding: var(--step-3) var(--step-4); border: 1px solid var(--border); border-radius: var(--radius-control);
+  background: var(--canvas);
+}
+.spotlight-list button:hover { border-color: var(--accent); }
+.spot-num { font-family: var(--font-num); font-size: 12px; color: var(--muted); }
+.spot-name { font-weight: 600; overflow-wrap: anywhere; }
+.spotlight-list .num { font-size: 13px; color: var(--accent); }
+.controls .button { align-self: center; }
+
 @media (max-width: 900px) {
   .shell { padding: var(--step-4); }
   .lede { grid-template-columns: 1fr; gap: var(--step-4); }
