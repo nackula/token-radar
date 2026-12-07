@@ -188,12 +188,18 @@ if (hasFlag('summary')) {
 
 // The grader reads /output as another user than the one this program runs as: leave every file
 // 0644 and every folder 0755, or the run fails on unreadable outputs even though they were written.
+// The top-level output directory itself is NOT chmodded: the grader mounts it, so the program
+// does not own it, and chmodding it fails with EPERM (exit 1) even though every file inside was
+// written fine. Only the entries inside it — all owned by this program — are chmodded.
 function chmodTree(dir: string): void {
-  chmodSync(dir, 0o755);
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) chmodTree(path);
-    else chmodSync(path, 0o644);
+    if (statSync(path).isDirectory()) {
+      chmodSync(path, 0o755);
+      chmodTree(path);
+    } else {
+      chmodSync(path, 0o644);
+    }
   }
 }
 chmodTree(out);
