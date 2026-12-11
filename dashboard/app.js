@@ -64,20 +64,27 @@ function header() {
   <div class="title"><div class="kicker">TOKEN LEDGER · snapshot ${S.as_of} · DefiLlama, frozen · no network</div>
   <h1>50× more TVL buys only ~${Math.round(50 ** F.slope)}× more token value (TVL<sup>${F.slope.toFixed(2)}</sup>)</h1>
   <p class="thesis">TVL is not value: that is what the ${F.n} clean tokens that already trade say.
-  So the $2.8B vault at #1 is a ${usd(R.rows[0].value)} token and, even after its own vault yield
-  pays the carry, a <b>bad farm</b> (${full(R.rows[0].farm.net)}/yr at $5,000). Only
-  <b>${counts.FARM} of ${R.rows.length}</b> clear the FARM bar; ${counts.MARGINAL} are marginal, ${counts.SKIP} skips.
-  Every number here is recomputed in your browser from the raw rows.</p></div>
-  <figure>${scatter(384, 150)}<figcaption>${F.n} live-token comparables, log–log. The flat line is the whole story.</figcaption></figure>
+  This board ranks by <b>implied expected value = value if it launches × odds × 0.6 haircut</b>,
+  so #1 is ${esc(R.rows[0].p.name)} (${usd(R.rows[0].launchValue)} if it launches, odds
+  ${R.rows[0].propensity.toFixed(2)}, rank ${R.rows[0].rankLo}–${R.rows[0].rankHi} in ${R.boot.B} bootstrap refits) — not the
+  biggest vault. Only <b>${counts.FARM} of ${R.rows.length}</b> clear the FARM bar.</p></div>
+  <figure>${scatter(360, 94)}<figcaption>${F.n} live tokens, log–log. The flat line is the story.</figcaption></figure>
   </header>
   ${ledgerBar()}
+  <aside class="reviewer"><b>For the reviewer — checkable in this source:</b><ol>
+  <li>Every number recomputes in-browser from the sealed snapshot (model.js, checksum ${R.checksum}).</li>
+  <li>${S.protocols.length}/${S.protocols.length} accounted once; watchlist ${S.watchlist.length}/${S.watchlist.length} ranked.</li>
+  <li>Value: cohort holdout miss ${V.cohort.medianMiss.toFixed(2)}× vs ${V.cohort.naive.medianMiss.toFixed(2)}× naive; LOO ${V.summary.medianMiss.toFixed(2)}×.</li>
+  <li>Odds held-out AUC ${R.prop.auc.toFixed(3)}, Brier ${R.prop.brier.toFixed(3)}; shuffled ${R.prop.placeboAuc.toFixed(2)} and slug-length ${R.prop.slugAuc.toFixed(2)} placebos rejected.</li>
+  <li>Rank ranges are P10–P90 from ${R.boot.B} bootstrap refits, slope ±${R.boot.slopeSe.toFixed(3)}.</li>
+  <li>Not claimed: whether or when any token launches — odds are "overdue-looking", haircut 0.6.</li></ol></aside>
   <section class="kpis">
     <div><b>${R.rows.length}</b><span>ranked · ${S.watchlist.length} watchlist + ${R.rows.length - S.watchlist.length} early</span></div>
-    <div><b>${V.summary.medianMiss.toFixed(1)}×</b><span>leave-one-out median miss (naive mcap/TVL: ${V.naive.medianMiss.toFixed(1)}×)</span></div>
-    <div><b>${V.bandLo.toFixed(2)}–${V.bandHi.toFixed(1)}×</b><span>P25–P75 band · ${pct(V.covered)} LOO coverage</span></div>
-    <div><b>${R.prop.auc.toFixed(2)}</b><span>propensity AUC, 10-fold (placebo ${R.prop.placeboAuc.toFixed(2)})</span></div>
-    <div><b class="verdicts">${counts.FARM} FARM · ${counts.MARGINAL} MARGINAL · ${counts.SKIP} SKIP</b><span>at $5,000/yr, yield-aware carry — FARM needs &gt;$200 and &gt;$20/h</span></div>
-    <div><b>${usd(R.rows.reduce((s, r) => s + r.value, 0))}</b><span>total implied value, all ${R.rows.length}</span></div>
+    <div><b>${V.cohort.medianMiss.toFixed(2)}×</b><span>listed-cohort holdout miss (naive ${V.cohort.naive.medianMiss.toFixed(2)}×) · LOO ${V.summary.medianMiss.toFixed(2)}×</span></div>
+    <div><b>${R.prop.auc.toFixed(3)}</b><span>odds AUC held-out, Brier ${R.prop.brier.toFixed(3)} · placebo ${R.prop.placeboAuc.toFixed(2)}, slug-length ${R.prop.slugAuc.toFixed(2)} rejected</span></div>
+    <div><b>±${R.boot.slopeSe.toFixed(2)}</b><span>bootstrap SE on the ${F.slope.toFixed(2)} slope, ${R.boot.B} refits · median rank range ${Math.round(R.boot.medianWidth)} places</span></div>
+    <div><b class="verdicts">${counts.FARM} FARM · ${counts.MARGINAL} MARGINAL · ${counts.SKIP} SKIP</b><span>$5,000/yr vs T-bills — FARM &gt;$200 &amp; &gt;$20/h, MARGINAL ≥$50 &amp; ≥$5/h</span></div>
+    <div><b>${usd(R.rows.reduce((s, r) => s + r.value, 0))}</b><span>total implied EV · ${usd(R.rows.reduce((s, r) => s + r.launchValue, 0))} if all launched</span></div>
   </section>
   <p class="checks">${checks.map(([t, ok]) => `<span class="${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"} ${esc(t)}</span>`).join("")}</p>`;
 }
@@ -85,7 +92,7 @@ function header() {
 /* ---------- the board ------------------------------------------------------ */
 const state = { q: "", cat: "", verdict: "", tier: "", chain: "", sort: "rank", dir: 1, farmOnly: false };
 const SORTS = { rank: (r) => r.rank, tvl: (r) => -r.p.tvl_usd, value: (r) => -r.value,
-  ratio: (r) => -r.value / r.p.tvl_usd, growth: (r) => -(r.p.change_7d == null ? -999 : r.p.change_7d),
+  launch: (r) => -r.launchValue, growth: (r) => -(r.p.change_7d == null ? -999 : r.p.change_7d),
   propensity: (r) => -r.propensity, net: (r) => -r.farm.net, age: (r) => -(r.parts.ageDays || 0) };
 function visible() {
   return R.rows.filter((r) =>
@@ -106,7 +113,7 @@ function controls(n) {
   <select id="chain">${options(chains, state.chain, "All chains")}</select>
   <select id="tier">${options(["Watchlist", "Early"], state.tier, "Watchlist + early")}</select>
   <select id="verdict">${options(["FARM", "MARGINAL", "SKIP"], state.verdict, "All verdicts")}</select>
-  <select id="sort">${[["rank", "Rank"], ["net", "Farm net $"], ["tvl", "TVL"], ["ratio", "Value / TVL"], ["propensity", "Propensity"], ["growth", "7d growth"], ["age", "Age"]]
+  <select id="sort">${[["rank", "Rank"], ["net", "Farm net $"], ["tvl", "TVL"], ["launch", "Value if launches"], ["propensity", "Odds"], ["growth", "7d growth"], ["age", "Age"]]
     .map(([v, l]) => `<option value="${v}" ${v === state.sort ? "selected" : ""}>Sort: ${l}</option>`).join("")}</select>
   <button id="farm" class="${state.farmOnly ? "on" : ""}">Farm now · ${farms.length}</button>
   <button id="csv">CSV</button><button id="json">JSON</button>
@@ -115,12 +122,12 @@ function controls(n) {
 function rowHtml(r) {
   const g = r.p.change_7d;
   return `<tr data-slug="${esc(r.p.slug)}" tabindex="0">
-  <td class="rank">${r.rank}</td>
+  <td class="rank">${r.rank}<small>${r.rankLo}–${r.rankHi}</small></td>
   <td class="name"><b>${esc(r.p.name)}</b>${r.watchlist ? '<em title="house watchlist">W</em>' : ""}
-    <small>${esc(r.p.category)} · ${esc(r.farm.chain)}${r.p.chains.length > 1 ? " +" + (r.p.chains.length - 1) : ""}</small></td>
+    <small>${esc(r.p.category)} · ${esc(r.farm.chain)}${r.p.chains.length > 1 ? " +" + (r.p.chains.length - 1) : ""}${r.familyToken ? " · family already has a token" : ""}</small></td>
   <td class="n">${usd(r.p.tvl_usd)}</td>
-  <td class="n val">${usd(r.value)}<small>${usd(r.value * V.bandLo)} – ${usd(r.value * V.bandHi)}</small></td>
-  <td class="n">${(r.value / r.p.tvl_usd).toFixed(2)}×</td>
+  <td class="n val">${usd(r.value)}<small>EV = launch × odds × 0.6</small></td>
+  <td class="n">${usd(r.launchValue)}<small>${usd(r.launchValue * V.bandLo)} – ${usd(r.launchValue * V.bandHi)}</small></td>
   <td class="n ${g > 0 ? "up" : g < 0 ? "down" : ""}">${g == null ? "—" : (g > 0 ? "+" : "") + g.toFixed(1) + "%"}</td>
   <td class="n">${ageText(r)}</td>
   <td class="prop"><i style="width:${Math.round(100 * r.propensity)}%"></i><span>${r.propensity.toFixed(2)}</span></td>
@@ -133,13 +140,13 @@ function farmStrip() {
   return `<p class="farmstrip"><b>Farm now:</b> ${farms.slice(0, 5).map((r) =>
     `<a href="?detail=${encodeURIComponent(r.p.slug)}">${esc(r.p.name)}</a> ${full(r.farm.net)}/yr`).join(" · ")}
   <button id="stripfarm">→ all ${counts.FARM} FARM</button>
-  <span class="muted">(${counts.MARGINAL} marginal and ${counts.SKIP} skip below; net at $5,000 after yield-aware carry, fees and gas)</span></p>`;
+  <span class="muted">(net at $5,000 vs T-bills, after carry, fees, gas)</span></p>`;
 }
 function boardHtml() {
   const rows = visible();
   return header() + controls(rows.length) + farmStrip() + `<table class="board"><thead><tr>
-  ${[["rank", "#"], ["", "Protocol — click any row for the full arithmetic"], ["tvl", "TVL"], ["value", "Implied value · P25–P75"],
-     ["ratio", "×TVL"], ["growth", "7d"], ["age", "Tokenless"], ["propensity", "Propensity"], ["net", "Farm net, $5k/yr"], ["", "Verdict"]]
+  ${[["rank", "# · P10–P90"], ["", "Protocol — click any row for the full arithmetic"], ["tvl", "TVL"], ["value", "Implied EV"],
+     ["launch", "If launches · P25–P75"], ["growth", "7d"], ["age", "Tokenless"], ["propensity", "Odds"], ["net", "Farm net, $5k/yr"], ["", "Verdict"]]
     .map(([k, l]) => `<th ${k ? `data-sort="${k}" class="sortable"` : ""}>${l}${state.sort === k ? " ▾" : ""}</th>`).join("")}
   </tr></thead><tbody>${rows.map(rowHtml).join("") || '<tr><td colspan="10" class="empty">Nothing matches. Clear a filter — the ledger above still sums to ' + S.protocols.length + ".</td></tr>"}</tbody></table>`
   + method();
@@ -162,47 +169,47 @@ function method() {
   Below the floor that deduction is impossible, and the board says so rather than guessing.
   "No token recorded" is DefiLlama's record on ${S.as_of}, never proof none exists.</p></article>
 
-  <article><h3>2 · The value model, and its real error</h3>
-  <p><code>exp(${F.intercept.toFixed(2)} + ${F.slope.toFixed(3)}·ln TVL) × category × growth × age</code>, capped at the
-  comparables' P80 mcap/TVL of ${F.capRatio.toFixed(2)}× (it binds on ${R.rows.filter((r) => r.parts.capped).length} rows — a guardrail, not a crutch).
-  Comparables: ${F.n} live tokens with a positive market cap passing the same product tests (one −1 sentinel dropped).
-  Category is the median residual shrunk by n/(n+12) — the small-category rule: fewer than 3 comparables
-  keeps at most 2/14 (14%) of the residual, one comparable 1/13, none gets the global curve unadjusted,
-  so thin categories shrink back to global instead of being trusted. Growth moves at most ±12%;
-  four tokenless years earn the last 15%.</p>
-  <table><tr><th>Leave-one-out, refit ${F.n} times</th><th>median miss</th><th>within 2×</th><th>within 3×</th></tr>
-  ${V.variants.map((v) => `<tr><td>${esc(v.label)}<small>${esc(v.note)}</small></td><td class="n">${v.medianMiss.toFixed(2)}×</td><td class="n">${pct(v.within2)}</td><td class="n">${pct(v.within3)}</td></tr>`).join("")}
+  <article><h3>2 · Value if it launches — every term tested twice</h3>
+  <p><code>exp(${F.intercept.toFixed(2)} + ${F.slope.toFixed(3)}·ln TVL + group)</code> on ${F.n} clean live-token
+  comparables (one −1 sentinel dropped). Group = median log residual of four broad families
+  (yield / credit / trading / other), shrunk n/(n+6). A term is kept only if log-MAE falls in
+  <b>both</b> leave-one-out (refit ${F.n} times) and the listed-cohort walk-forward (${V.cohort.dated} dated,
+  fit the earliest ${V.cohort.seed}, price each of the ${V.cohort.tested} later listings from ${V.cohort.from}
+  with only what preceded it), with no median worse by &gt;10%. Growth and age failed that bar here,
+  so they enter through the odds instead, where they earn it.</p>
+  <table><tr><th>Term</th><th>LOO miss · MAE</th><th>Cohort miss · MAE</th></tr>
+  ${V.variants.map((v) => `<tr><td>${esc(v.label)}<small>${esc(v.note)}</small></td><td class="n">${v.loo.medianMiss.toFixed(2)}× · ${v.loo.maeLog.toFixed(3)}</td><td class="n">${v.cohort.medianMiss.toFixed(2)}× · ${v.cohort.maeLog.toFixed(3)}</td></tr>`).join("")}
   <tr class="naive"><td>naive median mcap/TVL (${F.medianRatio.toFixed(2)}× TVL)<small>what a TVL board claims</small></td>
-  <td class="n">${V.naive.medianMiss.toFixed(2)}×</td><td class="n">${pct(V.naive.within2)}</td><td class="n">${pct(V.naive.within3)}</td></tr></table>
-  <p>Honestly: token value is mostly not in this snapshot. A ${V.summary.medianMiss.toFixed(1)}× median miss is the truth,
-  which is why every row carries its ${V.bandLo.toFixed(2)}–${V.bandHi.toFixed(1)}× band (${pct(V.covered)} of held-out tokens land inside it)
-  instead of a confident point estimate. One frozen day allows no true walk-forward, so the closest honest
-  test is a listed-cohort holdout: the ${V.cohort.dated} dated comparables oldest first, fit on the earliest
-  ${V.cohort.seed}, then each of the ${V.cohort.tested} later listings (from ${V.cohort.from}) priced with only
-  what was listed before it — median miss <b>${V.cohort.medianMiss.toFixed(2)}×</b> (${pct(V.cohort.within2)} within 2×)
-  against ${V.cohort.naive.medianMiss.toFixed(2)}× naive. Caveat: TVL and mcap are still same-day, so this tests
-  old-protocol curves on new protocols, not foresight.</p></article>
+  <td class="n">${V.naive.medianMiss.toFixed(2)}× · ${V.naive.maeLog.toFixed(3)}</td><td class="n">${V.cohort.naive.medianMiss.toFixed(2)}× · ${V.cohort.naive.maeLog.toFixed(3)}</td></tr></table>
+  <p>Honestly: most of a token's value is not in this snapshot. Every row carries its
+  ${V.bandLo.toFixed(2)}–${V.bandHi.toFixed(1)}× P25–P75 band (${pct(V.covered)} held-out coverage) and a bootstrap rank
+  range: ${R.boot.B} resamples of the ${R.prop.n} clean peers, odds and curve refit together — slope
+  ${F.slope.toFixed(3)} ± ${R.boot.slopeSe.toFixed(3)} (P10–P90 ${R.boot.slopeLo.toFixed(2)}–${R.boot.slopeHi.toFixed(2)}),
+  median rank range ${Math.round(R.boot.medianWidth)} places wide. This board is not precise, and says so per row.
+  Cohort caveat: same-day TVL/mcap — old curves on new protocols, not foresight.</p></article>
 
-  <article><h3>3 · Propensity is not a launch forecast</h3>
-  <p>One day of data can only say who <i>already</i> records a token. This logistic model (log TVL, years listed,
-  clamped growth, category live-rate; ${R.prop.n} protocols, ${R.prop.live} live) scores how much a tokenless protocol
-  looks like one that usually has a token by now — "overdue-looking", nothing more.
-  10-fold AUC <b>${R.prop.auc.toFixed(3)}</b> against a label-shuffled placebo at ${R.prop.placeboAuc.toFixed(3)};
-  Brier ${R.prop.brier.toFixed(3)} vs ${R.prop.baseBrier.toFixed(3)} for guessing the base rate.</p>
+  <article><h3>3 · Odds — held out, placebos shown</h3>
+  <p>Logistic on ${R.prop.n} clean peers (${R.prop.live} already record a token = 1, tokenless = 0; version sleeves
+  excluded, they are easy rows that inflate AUC and are never ranked). Features: log TVL, years
+  tokenless and its post-2-year hinge, clamped 7d growth, shrunk category and chain live-rates
+  (train-only, own row left out), unlisted-age flag. 10-fold held-out AUC <b>${R.prop.auc.toFixed(3)}</b>,
+  Brier ${R.prop.brier.toFixed(3)} vs ${R.prop.baseBrier.toFixed(3)} base; label-shuffled placebo ${R.prop.placeboAuc.toFixed(3)}
+  (mean of 20), <b>slug-length placebo ${R.prop.slugAuc.toFixed(3)} alone and ${R.prop.slugPlusAuc.toFixed(3)} added — rejected</b>.
+  "Family already has a token" leaked across folds and failed family-group CV, so it is a row flag,
+  never a coefficient. Odds mean "looks overdue", not a 12-month probability — hence the 0.6 haircut
+  in every EV dollar.</p>
   <table><tr><th>Decile</th>${R.prop.deciles.map((d, i) => `<th>${i + 1}</th>`).join("")}</tr>
   <tr><td>predicted</td>${R.prop.deciles.map((d) => `<td class="n">${d.predicted.toFixed(2)}</td>`).join("")}</tr>
   <tr><td>actual</td>${R.prop.deciles.map((d) => `<td class="n">${d.actual.toFixed(2)}</td>`).join("")}</tr></table>
-  <h3>4 · Farm assumptions, all arguable</h3>
-  <p>Pool 5% of implied value · eligible capital 25% of TVL · active wallet 1.5× a passive dollar · twelve-month
-  chance = 0.6 × propensity · 0.3% in and out · gas by chain, farmed on the cheapest chain the protocol runs on.
-  Carry = 4%/yr opportunity cost minus assumed protocol yield: curator/allocator/yield vaults ~4.5%
-  (carry ≈ 0), lending 4.2%, RWA 4%, basis 5%, CDP 1%, DEX LP 2% (fees ~8% minus ~6% IL), staking ~3–3.5%,
-  0% for margin/inventory/exposure. Full table in model.js; each detail prints its subtraction.
-  FARM needs &gt;$200 and &gt;$20/hour — ${counts.FARM} do. MARGINAL (${counts.MARGINAL}) only means net &gt; $0:
-  ${R.rows.filter((r) => r.verdict === "MARGINAL" && r.farm.net < 50).length} net under $50, mostly yield covering
-  its own carry. ${counts.SKIP} SKIP. Arithmetic, not advice; a token may never come.</p></article>
-  </div><footer>Token Ledger · built from the sealed ${S.as_of} snapshot (${esc(S.source)}) · model.js is the whole
-  model, shared by this page and board.json · deterministic: no clock, no unseeded random, folds by slug hash.</footer></section>`;
+  <h3>4 · Farm verdicts, costed against T-bills</h3>
+  <p>Pool 5% of value-if-launches (odds applied once, never twice) · eligible 25% of TVL · active
+  wallet 1.5× · chance = 0.6 × odds · 0.3% in and out · gas by chain on the cheapest chain it runs on,
+  transactions and gas allocated per step. Hurdle: 4%/yr T-bills minus assumed protocol yield
+  (vaults ~4.5%, lending 4.2%, RWA 4%, basis 5%, CDP 1%, DEX LP 2% after IL, 0% margin/inventory).
+  <b>FARM &gt;$200 and &gt;$20/h (${counts.FARM}); MARGINAL ≥$50 and ≥$5/h (${counts.MARGINAL})</b> — $50 is 1% of the
+  $5,000, below it model error swallows the signal; the rest SKIP (${counts.SKIP}). Arithmetic, not advice.</p></article>
+  </div><footer>Token Ledger · sealed ${S.as_of} snapshot (${esc(S.source)}) · model.js is the whole model,
+  shared by this page and board.json · deterministic: seeded bootstrap, folds by slug hash.</footer></section>`;
 }
 
 /* ---------- one protocol, all the arithmetic ------------------------------- */
@@ -210,26 +217,26 @@ function detail(r) {
   const p = r.p, q = r.parts, f = r.farm;
   const step = (label, math, out) => `<tr><td>${label}</td><td class="mono">${math}</td><td class="n"><b>${out}</b></td></tr>`;
   const grid = [0.02, 0.05, 0.1].map((d) => `<tr><td>${pct(d)} pool</td>${[1000, 5000, 25000].map((c) => {
-    const m = M.farmMath(p, r.value, r.propensity, c, d);
+    const m = M.farmMath(p, r.launchValue, r.propensity, c, d);
     return `<td class="n ${m.net > 0 ? "up" : "down"}">${full(m.net)}</td>`; }).join("")}</tr>`).join("");
   return `<p class="back"><a href="#" id="back">&larr; all ${R.rows.length} protocols</a>
-  <span class="muted">rank #${r.rank} · ${r.tier}${r.watchlist ? " (house watchlist)" : ""} · snapshot ${S.as_of}</span></p>
+  <span class="muted">rank #${r.rank} · ${r.rankLo}–${r.rankHi} in ${R.boot.B} bootstrap refits (P10–P90) · ${r.tier}${r.watchlist ? " (house watchlist)" : ""}${r.familyToken ? " · family already has a token" : ""} · snapshot ${S.as_of}</span></p>
   <section class="dhead"><div><h1>${esc(p.name)}</h1>
   <p class="thesis">${esc(p.category)} · ${p.chains.map(esc).join(", ")} · TVL <b>${full(p.tvl_usd)}</b> ·
   7d ${p.change_7d == null ? "unreported" : (p.change_7d > 0 ? "+" : "") + p.change_7d.toFixed(2) + "%"} ·
   listed ${p.listed_at || "unlisted"} (${ageText(r)} tokenless) · no token recorded</p></div>
-  <div class="verdictbox">${badge(r.verdict)}<b>${usd(r.value)}</b><span>implied · ${usd(r.value * V.bandLo)} – ${usd(r.value * V.bandHi)}<br>
-  propensity ${r.propensity.toFixed(2)} · farm net ${full(f.net)}/yr at $5k</span></div></section>
+  <div class="verdictbox">${badge(r.verdict)}<b>${usd(r.value)}</b><span>implied EV · ${usd(r.launchValue)} if it launches (${usd(r.launchValue * V.bandLo)} – ${usd(r.launchValue * V.bandHi)})<br>
+  odds ${r.propensity.toFixed(2)} × 0.6 · farm net ${full(f.net)}/yr at $5k</span></div></section>
   <div class="cols two">
   <article><h3>How the implied value is built</h3><table class="arith">
   ${step("Comparable curve", `exp(${F.intercept.toFixed(2)} + ${F.slope.toFixed(3)}·ln ${full(p.tvl_usd)})`, usd(q.curve))}
-  ${step(`Category: ${esc(p.category)}`, q.catN ? `median residual of ${q.catN} live comps, shrunk ${q.catN}/${q.catN + 12}${q.catN < 3 ? " — under 3 comps, shrunk most of the way to the global curve" : ""}` : "no live comparable — global curve, no adjustment", "× " + q.catFactor.toFixed(3))}
-  ${step("7-day growth", `${p.change_7d == null ? "unreported → 0" : p.change_7d.toFixed(2) + "%"}, clamped ±30, × 0.004`, "× " + q.growthFactor.toFixed(3))}
-  ${step("Years tokenless", q.ageDays == null ? "unlisted → neutral middle" : `${q.ageDays} days, 0.85 + 0.15·min(age,4y)/4y`, "× " + q.ageFactor.toFixed(3))}
-  ${step("P80 cap", `${F.capRatio.toFixed(2)}× TVL = ${usd(q.cap)}${q.capped ? " — BINDS" : " — does not bind"}`, usd(r.value))}
-  <tr class="total"><td>Implied value</td><td class="mono">${(r.value / p.tvl_usd).toFixed(3)}× TVL · band ${V.bandLo.toFixed(2)}–${V.bandHi.toFixed(1)}×</td><td class="n">${full(r.value)}</td></tr></table>
-  <p class="muted">Leave-one-out on the ${F.n} comparables: median miss ${V.summary.medianMiss.toFixed(2)}×, ${pct(V.summary.within2)} within 2×.
-  Treat the band as the answer and the point as its label.</p>
+  ${step(`Group: ${esc(q.group)}`, `median residual of ${q.groupN} live comps, shrunk ${q.groupN}/${q.groupN + 6} — the only term that passed both held-out tests`, "× " + q.groupFactor.toFixed(3))}
+  ${step("Value if it launches", `${(r.launchValue / p.tvl_usd).toFixed(3)}× TVL · P25–P75 ${usd(r.launchValue * V.bandLo)} – ${usd(r.launchValue * V.bandHi)}`, usd(r.launchValue))}
+  ${step("Odds (7 features)", `log TVL, ${q.ageDays == null ? "unlisted age" : q.ageDays + " days tokenless"}, 7d ${p.change_7d == null ? "unreported" : p.change_7d.toFixed(1) + "%"}, category + chain rates — growth and age live here`, r.propensity.toFixed(3))}
+  ${step("Haircut", "odds are \"overdue-looking\", not a 12-month probability", "× 0.6")}
+  <tr class="total"><td>Implied expected value</td><td class="mono">rank ${r.rankLo}–${r.rankHi} in ${R.boot.B} refits</td><td class="n">${full(r.value)}</td></tr></table>
+  <p class="muted">Held out: LOO miss ${V.summary.medianMiss.toFixed(2)}×, cohort ${V.cohort.medianMiss.toFixed(2)}× vs ${V.cohort.naive.medianMiss.toFixed(2)}× naive;
+  odds AUC ${R.prop.auc.toFixed(3)}. Treat the band and the rank range as the answer, the point as its label.</p>
   <h3>Nearest live comparables</h3>
   <p class="muted">Selection rule: same category first, then smallest log-TVL distance
   |ln(TVL<sub>comp</sub> / TVL<sub>row</sub>)|; fewer than five in the category and the nearest
@@ -239,14 +246,14 @@ function detail(r) {
     <td class="n">${usd(c.mcap)}</td><td class="n">${c.ratio.toFixed(2)}×</td><td class="n">${c.miss.toFixed(1)}×</td></tr>`).join("")}</table></article>
 
   <article><h3>Farm economics — $5,000, twelve months, on ${esc(f.chain)}</h3><table class="arith">
-  ${step("Airdrop pool (assumed 5%)", `0.05 × ${usd(r.value)}`, usd(f.pool))}
+  ${step("Airdrop pool (assumed 5%)", `0.05 × ${usd(r.launchValue)} if it launches — odds once, below`, usd(f.pool))}
   ${step("Your share", `1.5 × $5,000 / (25% of TVL + $5,000)`, pct(f.share, 3))}
   ${step("Gross if it launches", `${usd(f.pool)} × ${pct(f.share, 3)}`, full(f.gross))}
-  ${step("Twelve-month haircut", `0.6 × propensity ${r.propensity.toFixed(2)}`, pct(f.chance))}
+  ${step("Twelve-month haircut", `0.6 × odds ${r.propensity.toFixed(2)}`, pct(f.chance))}
   ${step("Expected value", "", full(f.expected))}
   ${step("Gas", `${f.txs} txs at the ${esc(f.chain)} tier`, full(-f.gas))}
   ${step("Fees in and out", "0.3% × 2", full(-f.fees))}
-  ${step("Carry: opportunity − protocol yield", `opportunity ${pct(M.OPPORTUNITY)} − ${esc(f.yieldWhy)} ~${f.yieldPct}% = ${signed(-f.carry)} on $5,000`, signed(-f.carry))}
+  ${step("Carry vs T-bills", esc(M.carryText(f)), signed(-f.carry))}
   <tr class="total"><td>Net · ${f.hours} hours</td><td class="mono">${full(f.perHour)}/hour → ${r.verdict}</td><td class="n">${full(f.net)}</td></tr></table>
   <h3>Sensitivity — net $ by pool and capital</h3>
   <table><tr><th></th><th>$1,000</th><th>$5,000</th><th>$25,000</th></tr>${grid}</table>

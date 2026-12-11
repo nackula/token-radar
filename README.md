@@ -4,55 +4,67 @@
 [![rank](https://make.fun/badge/token-radar-01/nackula/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/nackula/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-**Token Ledger — TVL is not value.** A token launch radar for make.fun's
-"Build the best token launch radar" bounty, built entirely from the sealed
-2026-11-14 DefiLlama snapshot.
+**Token Ledger — TVL is not value.** A token launch radar built entirely from the sealed 2026-11-14 DefiLlama snapshot. Every number recomputes in-browser from the raw rows.
 
-**50× more TVL buys only ~5× more token value (TVL^0.39).** The 92 clean
-tokens that already trade say so. The $2.8B vault at #1 is a $49.2M token
-and, even after its own vault yield pays the carry, a bad farm (−$1/yr at
-$5,000). 178 protocols ranked — **10 FARM · 101 MARGINAL · 67 SKIP** — with
-a "Farm now" strip naming the top farms in dollars (Katana DEX $392/yr,
-MetalX Swap $380, SyncSwap $339, Nucleus $305, Binaryx $270). That one
-measured fact drives the ranking, the honest error bands, and the verdicts.
+## The finding, and the ranking
 
-## What is measured, and what is assumed
+Across 92 clean live-token comparables, log mcap on log TVL has slope
+**0.394 ± 0.123** (bootstrap): 50× the TVL buys ~5× the token. The board
+ranks by **implied expected value = value if it launches × odds × 0.6
+haircut**, with both factors shown per row. #1 Bittensor dTAO: $39.7M if it
+launches, odds 0.574, EV $13.7M, rank 1–10 in 200 refits. The $2.75B vault
+Steakhouse is #8, rank 3–43, and a SKIP to farm. Not claimed, anywhere:
+whether or when a token launches.
 
-Measured, recomputed on every run from the raw snapshot rows:
+## Accounting — 758, once each
 
-- **The ledger.** All 758 protocols exactly once: 178 ranked + 416 with a
-  token recorded + 128 wrapped/staked/bridge/CEX + 20 parent-linked + 11
-  version sleeves + 5 wrapped-in-name. The 20 are deduced, not guessed:
-  `parentProtocol` is the only house-rule field the snapshot hides, so a
-  protocol above the $50M floor that passes every visible test yet sits off
-  the watchlist must have a parent. Watchlist coverage is 40/40.
-- **The value model.** Log-log comparable curve (slope 0.394) × shrunk
-  category residual (n/(n+12)) × clamped 7-day growth (±12% max) × years
-  tokenless, capped at the comparables' P80 mcap/TVL. Leave-one-out with a
-  full refit each time: median miss 3.23× against 4.65× for the naive median
-  mcap/TVL board; P25–P75 band 0.32–4.0× with 48% held-out coverage. Chain
-  count was tested and rejected — it makes leave-one-out worse. Categories
-  with fewer than 3 comparables shrink most of the way to the global curve
-  (at most 2/14 of the residual). No true walk-forward exists in one frozen
-  day; a listed-cohort holdout (fit the earliest 35 dated comparables, price
-  the 35 later listings with only what preceded them) misses by 2.40×
-  median against 4.03× naive, caveat printed.
-- **Token propensity.** A logistic model of who *already* records a token
-  (log TVL, years listed, growth, category live-rate), 10-fold AUC 0.753
-  against a label-shuffled placebo at 0.436, Brier 0.199 vs 0.247. It is
-  labelled propensity, never a launch forecast, because one day of data
-  cannot forecast a launch.
+178 ranked (40/40 watchlist + 138 early) + 416 token recorded + 128
+wrapped/staked/bridge/CEX + 20 parent-linked + 11 version sleeves + 5
+wrapped-in-name = 758. The 20 are deduced: `parentProtocol` is the only
+hidden house-rule field, so above the $50M floor, passing everything
+visible, still off the watchlist can only have failed the invisible test.
+Named on the page; below the floor it is impossible, and the page says so.
 
-Assumed, and labelled wherever used: airdrop pool 5% of implied value,
-eligible capital 25% of TVL, active wallet 1.5×, twelve-month chance =
-0.6 × propensity, gas by chain tier, and carry = 4%/yr opportunity cost
-minus assumed protocol yield by category (curator/allocator/yield vaults
-~4.5% so carry ≈ 0, lending 4.2%, RWA 4%, basis 5%, CDP 1%, DEX LP 2% =
-fees ~8% minus ~6% impermanent loss, staking ~3–3.5%, 0% where capital is
-margin or exposure). Each detail prints that subtraction and the
-sensitivity grid, so no verdict rests on believing the base case. FARM
-needs >$200 net and >$20/hour at $5,000; MARGINAL only means net > $0
-(51 of the 101 net under $50, mostly yield covering its own carry).
+## Value — every term tested held-out twice
+
+`exp(9.11 + 0.394·ln TVL + group)`, group = median log residual of four
+families (yield/credit/trading/other) shrunk n/(n+6). Kept only if log-MAE
+falls in BOTH leave-one-out (92 refits) and the listed-cohort walk-forward
+(70 dated, fit earliest 35, price the 35 later listings from 2024-07-15
+with only what preceded them), no median worse by >10%. Only the group
+passed. Fine category, growth, age, P80 cap, chain count all failed and
+are tabled on the page with both scores; growth and age enter the odds.
+
+Shipped: LOO median miss **3.14×** (MAE 1.437) vs 4.65× naive; cohort
+**2.25×** (1.494, 43% within 2×) vs **4.03×** naive. P25–P75 band
+0.25–2.93×, 49% held-out coverage. Same-day TVL/mcap caveat printed:
+old curves on new protocols, not foresight. Most of a token's value is
+not in this snapshot; the bands and rank ranges say so per row.
+
+## Odds — 442 clean peers, placebos shown
+
+Logistic, 244 live = 1, tokenless = 0; version sleeves excluded (easy
+rows that inflate AUC, never ranked). Log TVL, years tokenless + post-2y
+hinge, clamped 7d growth, shrunk category/chain live-rates (train-only,
+own row out), unlisted-age flag. 10-fold held-out **AUC 0.805, Brier
+0.179** vs 0.247 base; label-shuffled placebo 0.502 (mean of 20);
+slug-length 0.438 alone, 0.804 added — rejected. "Family already has a
+token" leaked across folds and failed family-group CV: a row flag, never
+a coefficient. Deciles on the page. Bootstrap: 200 resamples of the 442,
+odds and curve refit together; median rank range 47 places — honest width.
+
+## Farm verdicts — costed against T-bills
+
+Pool 5% of value-if-launches (odds once) · eligible 25% of TVL · active
+wallet 1.5× · chance 0.6×odds · 0.3% in/out · gas on the cheapest chain
+it runs on, transactions and gas allocated per step, summing to the
+total. Hurdle 4%/yr T-bills minus assumed protocol yield (vaults ~4.5%,
+lending 4.2%, RWA 4%, basis 5%, CDP 1%, DEX LP 2% after IL, 0% margin).
+**FARM >$200 and >$20/h: 16. MARGINAL ≥$50 and ≥$5/h: 50** ($50 = 1% of
+$5,000; below it model error swallows the signal). SKIP 112. Top farm
+Katana DEX $762/yr. Each detail: value × odds arithmetic, comparables
+with LOO misses, pool/share/gas/fees/carry/net/$-per-hour, 3×3
+sensitivity, six costed steps. Sort, search, filters, CSV/JSON. No network.
 
 ## Layout
 
@@ -67,7 +79,7 @@ needs >$200 net and >$20/hour at $5,000; MARGINAL only means net > $0
   carries UTF-8 text); `main.ts` decodes them into real PNGs.
 - `vendor/makefun-board.ts` — the kit's dossier library, untouched.
 
-Deterministic: no clock, no unseeded random, folds by slug hash, sorted
+Deterministic: seeded bootstrap and placebos, folds by slug hash, sorted
 directory reads. Two runs write byte-identical output.
 
 ## Run it

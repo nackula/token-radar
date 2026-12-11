@@ -12,7 +12,9 @@
 // This file is only plumbing — every claim the entry makes is computed in
 // dashboard/model.js and recomputed by the page from the raw snapshot rows.
 // Deterministic throughout: no clock, no unseeded random, sorted directory
-// reads, and two runs write byte-identical output.
+// reads, and two runs write byte-identical output. The board ranks by implied
+// expected value (value if it launches x odds x 0.6 haircut), with bootstrap
+// rank ranges; the model file states every test a term had to pass.
 
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -126,5 +128,6 @@ process.stdout.write(
     .map(([k, g]: [string, unknown[]]) => `${g.length} ${k}`).join(' + ')}\n` +
   `token ledger: ${radar.board.length} rows, watchlist ${snapshot.watchlist.length}/${snapshot.watchlist.length}, ` +
   `curve slope ${radar.fit.slope.toFixed(3)} on ${radar.fit.n} comparables, LOO median miss ` +
-  `${v.summary.medianMiss.toFixed(2)}x (naive ${v.naive.medianMiss.toFixed(2)}x), propensity AUC ${radar.prop.auc.toFixed(3)}\n` +
+  `${v.summary.medianMiss.toFixed(2)}x, cohort ${v.cohort.medianMiss.toFixed(2)}x (naive ${v.cohort.naive.medianMiss.toFixed(2)}x), ` +
+  `odds AUC ${radar.prop.auc.toFixed(3)} Brier ${radar.prop.brier.toFixed(3)}, ${radar.boot.B} bootstrap refits\n` +
   `token ledger: wrote board.json, data.js, dashboard (${page.length} files), screenshots (${shots.join(', ')}), dossier.json; checksum ${radar.checksum}\n`);
