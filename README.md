@@ -4,88 +4,77 @@
 [![rank](https://make.fun/badge/token-radar-01/nackula/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/nackula/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-Token launch radar entry for the make.fun bounty "Build the best token launch radar" (token-radar-01). It reads the sealed DefiLlama snapshot (758 protocols, 2026-11-14), finds the 40 pre-token protocols on the watchlist plus 160 early pre-token protocols below the $50M floor, and ranks all 200 by implied launch value. The value is calibrated on the snapshot's own comparables: each category is priced at the median market-cap-to-TVL of its live-token peers (Lending 0.13x, Dexs 0.34x, Yield 0.19x, whole-snapshot median 0.22x), clamped to 0.05–1.00x, then adjusted for 7-day growth, age with no token, and multi-chain breadth. The static dashboard shows the board, a detail view with the model arithmetic and a six-step farm plan for every protocol, category and chain filters, the live-token set aside, and the full comparables table.
+**Token Ledger — TVL is not value.** A token launch radar for make.fun's
+"Build the best token launch radar" bounty, built entirely from the sealed
+2026-11-14 DefiLlama snapshot.
 
-## The model
+**50× more TVL buys only ~5× more token value (TVL^0.39).** The 92 clean
+tokens that already trade say so. The $2.8B vault at #1 is a $49.2M token
+and, even after its own vault yield pays the carry, a bad farm (−$1/yr at
+$5,000). 178 protocols ranked — **10 FARM · 101 MARGINAL · 67 SKIP** — with
+a "Farm now" strip naming the top farms in dollars (Katana DEX $392/yr,
+MetalX Swap $380, SyncSwap $339, Nucleus $305, Binaryx $270). That one
+measured fact drives the ranking, the honest error bands, and the verdicts.
 
-Every row is scored by one function of the snapshot figures. No protocol name is special-cased,
-and no row is hand-picked.
+## What is measured, and what is assumed
 
-```
-comps        = the live-token protocols in the same category (at least 3 of them), or, where a
-               category has too few, every live-token protocol in the snapshot
-catMultiple  = clamp(median(mcap_usd / tvl_usd over the comps), 0.05, 1.00)
-base         = tvl_usd x catMultiple
-growth       = clamp(change_7d, -60, 120) per cent
-growthMult   = 1 + (growth / 100) x 0.5
-maturity     = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age_days unknown: 365)
-breadth      = 1 + 0.05 x min(chains - 1, 4)            (multi-chain distribution, at most 1.20)
-momentum     = 1 + clamp(chainMomentum, -10, 10) / 100 x 0.2
-               (the protocol's chains are gaining or losing TVL this week, at most 0.98..1.02)
-implied      = max(1, round(base x growthMult x maturity x breadth x momentum))
-```
+Measured, recomputed on every run from the raw snapshot rows:
 
-The comparables are the heart of it: each category is priced at the median market-cap-to-TVL of
-its own live-token peers, so a lending protocol's TVL is worth less per dollar than a DEX's
-(Lending 0.13x, Dexs 0.34x, Yield 0.19x, whole-snapshot median 0.22x in this snapshot). A
-category with fewer than three live-token comparables falls back to the whole snapshot's median,
-and the clamp keeps a thin or noisy category from stretching the board.
+- **The ledger.** All 758 protocols exactly once: 178 ranked + 416 with a
+  token recorded + 128 wrapped/staked/bridge/CEX + 20 parent-linked + 11
+  version sleeves + 5 wrapped-in-name. The 20 are deduced, not guessed:
+  `parentProtocol` is the only house-rule field the snapshot hides, so a
+  protocol above the $50M floor that passes every visible test yet sits off
+  the watchlist must have a parent. Watchlist coverage is 40/40.
+- **The value model.** Log-log comparable curve (slope 0.394) × shrunk
+  category residual (n/(n+12)) × clamped 7-day growth (±12% max) × years
+  tokenless, capped at the comparables' P80 mcap/TVL. Leave-one-out with a
+  full refit each time: median miss 3.23× against 4.65× for the naive median
+  mcap/TVL board; P25–P75 band 0.32–4.0× with 48% held-out coverage. Chain
+  count was tested and rejected — it makes leave-one-out worse. Categories
+  with fewer than 3 comparables shrink most of the way to the global curve
+  (at most 2/14 of the residual). No true walk-forward exists in one frozen
+  day; a listed-cohort holdout (fit the earliest 35 dated comparables, price
+  the 35 later listings with only what preceded them) misses by 2.40×
+  median against 4.03× naive, caveat printed.
+- **Token propensity.** A logistic model of who *already* records a token
+  (log TVL, years listed, growth, category live-rate), 10-fold AUC 0.753
+  against a label-shuffled placebo at 0.436, Brier 0.199 vs 0.247. It is
+  labelled propensity, never a launch forecast, because one day of data
+  cannot forecast a launch.
 
-The momentum term looks sideways instead of at the protocol itself. Every chain gets a weekly
-momentum — the median seven-day change of the protocols deployed on it — and a protocol inherits
-the mean of its chains' medians, clamped to +/-10 per cent and weighted by 0.2. The reasoning is
-that a launch lands into an ecosystem, not a vacuum: a protocol whose chains are gaining TVL this
-week launches into rising attention and rising liquidity, while the same TVL on shrinking chains
-launches into a headwind. The bound is deliberate: momentum is the weakest signal in the model on
-purpose. It can break a near-tie between two protocols the other terms score almost equally, but
-it can never lift a weak protocol over a strong one, and it cannot move the top of the board,
-where the gaps between rows are tens of per cent. A chain with fewer than three protocols
-reporting a change carries no momentum at all, and a protocol on chains with no momentum record
-scores exactly 1.00 — silence is neutral, never a penalty. The median, not the mean, keeps one
-protocol's blowout week from dragging its whole chain with it, and the factor is computed from
-the same sealed snapshot as everything else, so the board stays reproducible from the input
-alone. The dashboard recomputes every row from the same arithmetic and says so in the detail
-view, so the page's numbers and `board.json` can be checked against each other.
+Assumed, and labelled wherever used: airdrop pool 5% of implied value,
+eligible capital 25% of TVL, active wallet 1.5×, twelve-month chance =
+0.6 × propensity, gas by chain tier, and carry = 4%/yr opportunity cost
+minus assumed protocol yield by category (curator/allocator/yield vaults
+~4.5% so carry ≈ 0, lending 4.2%, RWA 4%, basis 5%, CDP 1%, DEX LP 2% =
+fees ~8% minus ~6% impermanent loss, staking ~3–3.5%, 0% where capital is
+margin or exposure). Each detail prints that subtraction and the
+sensitivity grid, so no verdict rests on believing the base case. FARM
+needs >$200 net and >$20/hour at $5,000; MARGINAL only means net > $0
+(51 of the 101 net under $50, mostly yield covering its own carry).
 
-The farm plan is derived the same way: six steps from the protocol's own category, chains, TVL
-and age — the action, the capital (from TVL), the hold (from age), and the cost and time of each
-step — never from a hand-written list of names.
+## Layout
 
-## Dashboard
+- `dashboard/model.js` — the whole model. `main.ts` imports it to write
+  `board.json`; the page runs the same file in the browser on the raw rows
+  and prints a checksum proving the screen is `board.json`.
+- `dashboard/app.js`, `app.css`, `index.html` — the page: sortable,
+  searchable, filterable by category/chain/tier/verdict, a "Farm now"
+  view, CSV/JSON export, and a detail view with the full arithmetic,
+  nearest comparables, farm economics and a protocol-specific plan.
+- `screenshots/*.png.b64` — one line of base64 each (this repo's push route
+  carries UTF-8 text); `main.ts` decodes them into real PNGs.
+- `vendor/makefun-board.ts` — the kit's dossier library, untouched.
 
-The static dashboard (`dashboard/`, no framework, no network) shows:
-
-- **Top 10 to watch** — the ten strongest implied values as cards above the table, each opening
-  the same detail drawer as its table row.
-- **The board** — all 200 rows, sortable by rank, protocol, TVL, 7-day growth, age or implied
-  value; searchable by name, category or chain; filterable by category and chain; with a
-  pre-token / live-token tab. Selecting a row opens a detail drawer with the model's own inputs
-  (TVL, category multiple, growth, age, every multiplier including momentum), the page's
-  recompute of the row, and the six-step farm plan.
-- **Export CSV** — the filtered, sorted board as a spreadsheet, with the same filters and sort
-  the table shows, so the ranking can be taken apart without copying rows by hand.
-- **How implied value is computed** — the full formula with the snapshot's own constants, and
-  **Comparables** — each category's multiple and how many live-token protocols set it.
-- **Chain momentum** — every chain's weekly median seven-day change, strongest first, so the
-  momentum multiplier on any row can be checked against its own chains' rows.
-- **Shareable state** — the search, category, chain and selected protocol live in the URL hash,
-  so a filtered view or a detail drawer can be linked to directly.
+Deterministic: no clock, no unseeded random, folds by slug hash, sorted
+directory reads. Two runs write byte-identical output.
 
 ## Run it
 
 ```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input /path/to/snapshot.json
 ```
-
-`main.ts` (Node 22+, standard library only) writes `board.json` (200 rows), `data.js`, `dashboard/` and `screenshots/` to the output directory, then `dossier.json` via the vendored `vendor/makefun-board.ts`. The screenshots in this repository are stored as base64 text (`screenshots/*.png.b64`) because the upload channel carries text only; `main.ts` decodes them back into PNGs when it runs, and validates them on decode: a `.b64` file must decode to real PNG or JPEG bytes whose kind matches its name, and a plain `.png`/`.jpg` is checked the same way, so a misnamed or truncated image fails with a pointer to the file instead of failing inside the dossier build.
-
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json> --summary
-```
-
-With `--summary`, the run also writes `summary.json` beside `board.json`: the model version, the
-snapshot date, the row counts (board, watchlist, early, live), the total implied value and total
-TVL, and the top 5 — the run's headline figures in one small file.
 
 ---
 
