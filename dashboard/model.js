@@ -1,12 +1,8 @@
 "use strict";
-/* TOKEN LEDGER — the whole model, auditable in the page. main.ts imports this
-   file for board.json; the dashboard reruns it from the raw snapshot, so no
-   second implementation can drift. THE CLAIM: TVL is not value. Log cap on
-   log TVL has slope near 0.4 (50x TVL, ~5x token), so whales are worth far
-   less than a "0.2 x TVL" board claims and usually the worst farms. Ranking
-   is implied expected value, 0.6 x token odds x value-if-launched. Measured
-   things are recomputed per run; haircut, pool, gas, yield and hours are
-   labelled assumptions. One frozen day allows no true walk-forward. */
+/* TOKEN LEDGER — the whole model. main.ts imports it for board.json; the page
+   reruns it from the raw snapshot, so nothing can drift. TVL is not value:
+   slope ~0.4 (50x TVL, ~5x token). Rank = 0.6 x odds x value-if-launched.
+   Haircut, pool, gas, yield, hours are labelled assumptions. */
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
 const sdOf = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((v) => (v - m) ** 2))); };
@@ -20,13 +16,11 @@ function ols(xs, ys) {
   xs.forEach((x, i) => { num += (x - mx) * (ys[i] - my); den += (x - mx) ** 2; });
   return { intercept: my - num / den * mx, slope: num / den };
 }
-function fnv(text) { /* FNV-1a checksum */
-  let h = 0x811c9dc5;
+function fnv(text) {  let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, "0");
 }
-const seededRand = (s) => () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296; /* only randomness */
-
+const seededRand = (s) => () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296;
 /* Ledger. Hidden parentProtocol is deducible: above floor, passing visible
    tests, off watchlist = failed the invisible one. */
 const PRODUCT_CATEGORIES = ["Bridge", "Canonical Bridge", "Liquid Staking", "Liquid Restaking", "Restaked BTC", "CEX"];
@@ -35,8 +29,7 @@ const EXCHANGE_START = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemi
 const recordsToken = (p) => Boolean(p.gecko_id || p.symbol);
 const isClean = (p) => !PRODUCT_CATEGORIES.includes(p.category) && !VERSION_END.test(p.name) &&
   !WRAPPED_WORD.test(p.name) && !EXCHANGE_START.test(p.name);
-function classify(p, snap, watch) { /* one reason each, so the ledger sums */
-  if (recordsToken(p)) return "live";
+function classify(p, snap, watch) {  if (recordsToken(p)) return "live";
   if (PRODUCT_CATEGORIES.includes(p.category)) return "product";
   if (VERSION_END.test(p.name)) return "version";
   if (WRAPPED_WORD.test(p.name)) return "wrapped";
@@ -44,22 +37,18 @@ function classify(p, snap, watch) { /* one reason each, so the ledger sums */
   return p.tvl_usd >= snap.floor_usd && !watch.has(p.slug) ? "parent" : "ranked";
 }
 const LEDGER_LABELS = {
-  ranked: "ranked here — no token recorded, passes every product test",
-  live: "token already recorded — the comparables, never ranked",
-  product: "wrapped / staked / bridged / CEX — a product, not a launch",
-  version: "version marker (V2, 2.0…) — the parent holds the token",
-  wrapped: "wrapped / staked / staking in the name", exchange: "exchange-branded product",
-  parent: "above the floor, passes visible tests, off the watchlist — parent, deduced",
+  ranked: "ranked — no token, passes every product test",
+  live: "token recorded — comparables, never ranked",
+  product: "wrapped/staked/bridged/CEX product",
+  version: "version marker — parent holds the token",
+  wrapped: "wrapped/staked in the name", exchange: "exchange product",
+  parent: "above floor, passes visible tests, off watchlist — parent, deduced",
 };
 
-/* Value if launched = exp(a + b·ln TVL + group effect). Comparables: token
-   recorded, positive cap (a -1 sentinel dropped), board product tests. The
-   effect is four coarse groups' median log residual shrunk n/(n+6) — 92 rows
-   cannot support thirty categories. No name special-cased. KEEP RULE, stated
-   first: a term stays only if MAE of log error falls in BOTH leave-one-out
-   and listed-cohort walk-forward, median miss worsening ≤10% in either (MAE
-   gates; a 35-row median is one jumpy observation). Only the group passes:
-   growth, age, P80 cap (never binding) and chains print below and go. */
+/* Value = exp(a + b·ln TVL + group), group = four families' median log
+   residual shrunk n/(n+6). KEEP RULE: a term stays only if log-MAE falls in
+   BOTH leave-one-out and cohort walk-forward, no median >10% worse. Only
+   the group passes; the rejected terms print on the page. */
 const GROUP_OF = {};
 for (const [g, cats] of Object.entries({
   yield: ["Yield", "Yield Aggregator", "Risk Curators", "Onchain Capital Allocator", "Liquidity Manager", "Farm", "Leveraged Farming", "Governance Incentives"],
@@ -84,12 +73,12 @@ function fitCurve(comps) {
 }
 const ageDays = (p, snap) => p.listed_at
   ? Math.max(0, Math.round((Date.parse(snap.as_of) - Date.parse(p.listed_at)) / 86400000)) : null;
-/* Factors separate; shipped ["group"], rest rejected by table. */
+
 function valueParts(p, fit, snap, terms) {
   const use = terms || ["group"], curve = Math.exp(fit.intercept + fit.slope * Math.log(p.tvl_usd));
   const grp = fit.groups[groupOf(p)] || { effect: 0, n: 0 }, cat = fit.categories[p.category] || { effect: 0, n: 0 };
   const g = clamp(p.change_7d == null ? 0 : p.change_7d, -30, 30), age = ageDays(p, snap);
-  const parts = { curve, group: groupOf(p), groupN: grp.n, catN: cat.n, growthClamped: g, ageDays: age,
+  const parts = { curve, group: groupOf(p), groupN: grp.n, ageDays: age,
     groupFactor: use.includes("group") ? Math.exp(grp.effect) : 1,
     catFactor: use.includes("cat") ? Math.exp(cat.effect) : 1,
     growthFactor: use.includes("growth") ? 1 + 0.004 * g : 1,
@@ -98,25 +87,20 @@ function valueParts(p, fit, snap, terms) {
     cap: fit.capRatio * p.tvl_usd };
   parts.uncapped = curve * parts.groupFactor * parts.catFactor * parts.growthFactor * parts.ageFactor * parts.chainFactor;
   parts.value = use.includes("cap") ? Math.min(parts.uncapped, parts.cap) : parts.uncapped;
-  parts.capped = parts.value < parts.uncapped;
   return parts;
 }
 const errRow = (p, v) => ({ slug: p.slug, logError: Math.log(p.mcap_usd / v), miss: Math.exp(Math.abs(Math.log(p.mcap_usd / v))) });
-const leaveOneOut = (comps, snap, terms) => comps.map((p, i) => /* refit without the priced row */
-  errRow(p, valueParts(p, fitCurve(comps.filter((_, j) => j !== i)), snap, terms).value));
+const leaveOneOut = (comps, snap, terms) => comps.map((p, i) =>  errRow(p, valueParts(p, fitCurve(comps.filter((_, j) => j !== i)), snap, terms).value));
 const errorSummary = (rows) => ({ medianMiss: median(rows.map((r) => r.miss)),
   maeLog: mean(rows.map((r) => Math.abs(r.logError))),
-  within2: rows.filter((r) => r.miss <= 2).length / rows.length,
-  within3: rows.filter((r) => r.miss <= 3).length / rows.length });
+  within2: rows.filter((r) => r.miss <= 2).length / rows.length });
 function validateValue(comps, snap) {
-  /* Cohort: later listings priced from earlier only; same-day data, caveated. */
-  const dated = comps.filter((p) => p.listed_at)
+   const dated = comps.filter((p) => p.listed_at)
     .sort((a, b) => a.listed_at.localeCompare(b.listed_at) || a.slug.localeCompare(b.slug));
   const seed = Math.floor(dated.length / 2);
   const cohortFor = (terms) => dated.slice(seed).map((p, k) =>
     errRow(p, valueParts(p, fitCurve(dated.slice(0, seed + k)), snap, terms).value));
-  const variants = [ /* rejected terms on shipped; fine category replaces group */
-    ["TVL curve alone", [], "the spine"],
+  const variants = [    ["TVL curve alone", [], "the spine"],
     ["+ category group n/(n+6) = shipped", ["group"], "KEPT: MAE falls on both tests"],
     ["fine category n/(n+12), instead of group", ["cat"], "out: leave-one-out fails"],
     ["shipped + 7-day growth (±12%)", ["group", "growth"], "out: cohort fails"],
@@ -135,28 +119,23 @@ function validateValue(comps, snap) {
       ...errorSummary(cohortRows),
       naive: errorSummary(dated.slice(seed).map((p, k) => naiveOf(p, dated.slice(0, seed + k)))) },
     bandLo: Math.exp(quantile(errs, 0.25)), bandHi: Math.exp(quantile(errs, 0.75)),
-    covered: errs.filter((e, i) => { const r = errs.filter((_, j) => j !== i); /* row out of its band too */
-      return e >= quantile(r, 0.25) && e <= quantile(r, 0.75); }).length / errs.length };
+    covered: errs.filter((e, i) => { const r = errs.filter((_, j) => j !== i);      return e >= quantile(r, 0.25) && e <= quantile(r, 0.75); }).length / errs.length };
 }
 
-/* Token odds — warning first: one day says who ALREADY records a token, not
-   who launches next year, so high odds = "overdue-looking" and 0.6 is an
-   assumption. Clean peers only (trained = scored population; no easy sleeves
-   inflating AUC). Features: ln TVL, years listed, clamped growth, shrunk
-   category live-rate k16, missing date (mostly old, mostly live), mean chain
-   live-rate k50, years beyond two. Encodings train-only, own copy removed. */
+/* Odds: one day says who ALREADY records a token, so high = "overdue-looking"
+   and 0.6 is an assumption. Clean peers only; ln TVL, age + hinge, growth,
+   shrunk category/chain rates (train-only, own row out), unlisted flag. */
 function featureBuilder(train, labels, snap) {
   const g = mean(labels), cats = {}, chains = {};
   train.forEach((p, i) => { const add = (o, k) => { const b = o[k] = o[k] || { s: 0, n: 0 }; b.s += labels[i]; b.n++; };
     add(cats, p.category); for (const c of p.chains) add(chains, c); });
   const rate = (b, k, own) => b ? (b.s - (own || 0) + k * g) / (b.n - (own == null ? 0 : 1) + k) : g;
-  return (p, own) => { /* own = label if a training row, else null */
-    const a = ageDays(p, snap), ageY = (a == null ? 730 : a) / 365, ch = p.chains.map((c) => rate(chains[c], 50, own));
+  return (p, own) => {    const a = ageDays(p, snap), ageY = (a == null ? 730 : a) / 365, ch = p.chains.map((c) => rate(chains[c], 50, own));
     return [Math.log(p.tvl_usd), ageY, clamp(p.change_7d || 0, -30, 30) / 30, rate(cats[p.category], 16, own),
       a == null ? 1 : 0, ch.length ? mean(ch) : g, Math.max(ageY - 2, 0)];
   };
 }
-/* Gradient descent, light L2, bare loops for speed. */
+
 function logisticFit(X, y, steps = 400, lr = 0.3) {
   const n = X.length, d = X[0].length, mu = [], sd = [], Z = new Float64Array(n * d);
   for (let j = 0; j < d; j++) { mu[j] = mean(X.map((r) => r[j])); sd[j] = sdOf(X.map((r) => r[j])) || 1; }
@@ -195,9 +174,7 @@ function propensity(snap) {
     return out;
   };
   const oof = crossValidate(y), brierOf = (s) => mean(s.map((p, i) => (p - y[i]) ** 2));
-  /* Placebos, same pipeline: 20 seeded shuffles, encodings rebuilt from the
-     shuffled labels (real rates smuggle the answer), slug length alone/added. */
-  const rand = seededRand(20261114), placebo = [];
+   const rand = seededRand(20261114), placebo = [];
   for (let r = 0; r < 20; r++) {
     const sh = [...y];
     for (let i = sh.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [sh[i], sh[j]] = [sh[j], sh[i]]; }
@@ -213,31 +190,27 @@ function propensity(snap) {
   pop.forEach((p, i) => { score[p.slug] = logisticPredict(full, feats(p, y[i])); });
   return { score, n: pop.length, live: y.reduce((s, v) => s + v, 0), auc: auc(oof, y), brier: brierOf(oof),
     baseBrier: mean(y.map((v) => (mean(y) - v) ** 2)), placeboAuc: mean(placebo), slugAuc: auc(slug, y),
-    slugBrier: brierOf(slug), slugPlusAuc: auc(slugPlus, y), slugPlusBrier: brierOf(slugPlus), deciles, weights: full.w };
+    slugPlusAuc: auc(slugPlus, y), deciles };
 }
-/* 200 seeded bootstraps: one clean-peer resample each (comparables = capped
-   resampled peers, value+odds uncertainty together), refit, re-rank P10-P90. */
+
+/* Bootstrap: 200 seeded resamples of clean peers, refitting curve AND odds
+   together each time, so rank ranges carry both uncertainties (P10-P90). */
 function bootstrapRanks(snap, rows) {
   const pop = snap.protocols.filter(isClean), rand = seededRand(20261114), B = 200;
-  const ranks = rows.map(() => []), slopes = [], intercepts = [], weights = [[], [], [], [], [], [], []];
-  const effects = { yield: [], credit: [], trading: [], other: [] };
+  const ranks = rows.map(() => []), slopes = [];
   for (let b = 0; b < B; b++) {
     const train = Array.from({ length: pop.length }, () => pop[Math.floor(rand() * pop.length)]);
     const y = train.map((p) => recordsToken(p) ? 1 : 0), feats = featureBuilder(train, y, snap);
     const m = logisticFit(train.map((p, i) => feats(p, y[i])), y, 200, 0.5);
     const fit = fitCurve(train.filter((p) => recordsToken(p) && p.mcap_usd > 0));
-    slopes.push(fit.slope); intercepts.push(fit.intercept);
-    for (const g in effects) effects[g].push(fit.groups[g] ? fit.groups[g].effect : 0);
-    m.w.forEach((v, j) => weights[j].push(v));
+    slopes.push(fit.slope);
     rows.map((r, i) => [valueParts(r.p, fit, snap).value * logisticPredict(m, feats(r.p, null)), i])
       .sort((a, c) => c[0] - a[0] || rows[a[1]].p.slug.localeCompare(rows[c[1]].p.slug))
       .forEach(([, i], k) => ranks[i].push(k + 1));
   }
   rows.forEach((r, i) => { r.rankLo = clamp(Math.floor(quantile(ranks[i], 0.1)), 1, rows.length);
     r.rankHi = clamp(Math.ceil(quantile(ranks[i], 0.9)), 1, rows.length); });
-  return { B, slopeSe: sdOf(slopes), slopeLo: quantile(slopes, 0.1), slopeHi: quantile(slopes, 0.9),
-    interceptSe: sdOf(intercepts), weightSe: weights.map(sdOf),
-    groupSe: Object.fromEntries(Object.entries(effects).map(([g, a]) => [g, sdOf(a)])),
+  return { B, slopeSe: sdOf(slopes),
     medianWidth: median(ranks.map((r) => quantile(r, 0.9) - quantile(r, 0.1))) };
 }
 
@@ -251,7 +224,7 @@ const GAS_USD = { Ethereum: 14, Bitcoin: 6, Tron: 2, Solana: 0.05, Sui: 0.05, Ap
 const gasOf = (c) => GAS_USD[c] != null ? GAS_USD[c] : 0.5;
 const bestChain = (p) => [...p.chains].sort((a, b) => gasOf(a) - gasOf(b) || a.localeCompare(b))[0] || "Ethereum";
 const OPPORTUNITY = 0.04;
-/* [using it, txs, hours/yr, assumed yield %/yr, why]; none = idle margin. */
+
 const CATEGORIES = {
   "Risk Curators": ["deposit in a curated vault, stay through a rebalance", 10, 5, 4.5, "curated vault yield"],
   "Onchain Capital Allocator": ["deposit in the allocator vault, hold the receipt", 10, 5, 4.5, "allocator yield"],
@@ -290,21 +263,18 @@ function farmMath(p, launchValue, odds, capital, dropShare) {
   const eligible = 0.25 * p.tvl_usd, share = Math.min(0.05, 1.5 * capital / (eligible + capital));
   const chance = 0.6 * odds, gross = pool * share, expected = gross * chance;
   const gas = txs * gasOf(chain), fees = 0.006 * capital, carry = (OPPORTUNITY - yieldPct / 100) * capital;
-  const net = expected - gas - fees - carry; /* negative carry = credit */
-  return { chain, txs, hours, pool, eligible, share, chance, gross, expected, gas, fees,
+  const net = expected - gas - fees - carry;  return { chain, txs, hours, pool, eligible, share, chance, gross, expected, gas, fees,
     carry, yieldPct, yieldWhy, net, perHour: net / hours, capital };
 }
-/* Signed gap, said plainly: positive carry is a cost subtracted from net,
-   negative carry a credit added back — never a positive % "equalling" -$X. */
+
 function carryText(f) {
   const gap = Math.round((100 * OPPORTUNITY - f.yieldPct) * 10) / 10;
   return `T-bill ${100 * OPPORTUNITY}% − (${f.yieldWhy} = ~${f.yieldPct}%) = ${String(gap).replace("-", "−")}%` +
     `${gap > 0 ? " cost" : gap < 0 ? " credit" : ""} on $${f.capital.toLocaleString("en-US")}`;
 }
-/* Narrow: FARM >$200 and >$20/hour; MARGINAL ≥$50 and ≥$5/hour — $50 is 1%
-   of $5k, below which model error swallows the signal, so SKIP. */
+
 const verdictOf = (f) => f.net > 200 && f.perHour > 20 ? "FARM" : f.net >= 50 && f.perHour >= 5 ? "MARGINAL" : "SKIP";
-/* Six steps, budget slices (0,2,rest,0,1,1) plus gas. */
+
 function farmSteps(p, row, snap) {
   const f = row.farm, age = row.parts.ageDays, others = p.chains.filter((c) => c !== f.chain);
   const usd = (v) => (v < 0 ? "-$" : "$") + (Math.abs(v) < 20 && v !== 0
@@ -322,9 +292,6 @@ function farmSteps(p, row, snap) {
   ];
 }
 
-/* Family = first name word, alphanumeric lowercase. Flag only, never a
-   coefficient: it leaks across folds, loses family group-CV, and means the
-   opposite for a launch — that family already launched. */
 const familyOf = (p) => (p.name.trim().split(/\s+/)[0] || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 function buildRadar(snap) {
   const watch = new Set(snap.watchlist), groups = {};
@@ -342,8 +309,7 @@ function buildRadar(snap) {
   }).sort((a, b) => b.value - a.value || a.p.slug.localeCompare(b.p.slug));
   rows.forEach((r, i) => { r.rank = i + 1; });
   const boot = bootstrapRanks(snap, rows), looBy = Object.fromEntries(validation.loo.map((r) => [r.slug, r]));
-  for (const r of rows) r.comps = [...comps].sort((a, b) => /* same category, then log-TVL distance */
-    ((b.category === r.p.category) - (a.category === r.p.category)) ||
+  for (const r of rows) r.comps = [...comps].sort((a, b) =>    ((b.category === r.p.category) - (a.category === r.p.category)) ||
     Math.abs(Math.log(a.tvl_usd / r.p.tvl_usd)) - Math.abs(Math.log(b.tvl_usd / r.p.tvl_usd)))
     .slice(0, 5).map((c) => ({ name: c.name, category: c.category, tvl: c.tvl_usd,
       mcap: c.mcap_usd, ratio: c.mcap_usd / c.tvl_usd, miss: looBy[c.slug].miss }));
@@ -353,8 +319,7 @@ function buildRadar(snap) {
   return { snap, watch, groups, comps, fit, validation, prop, boot, rows, board,
     checksum: fnv(board.map((r) => `${r.rank}:${r.slug}:${r.implied_value_usd}`).join("|")) };
 }
-function selfChecks(radar, expectedChecksum) { /* computed, never typed in */
-  const { snap, groups, rows, board } = radar, ledger = Object.values(groups).reduce((s, g) => s + g.length, 0);
+function selfChecks(radar, expectedChecksum) {  const { snap, groups, rows, board } = radar, ledger = Object.values(groups).reduce((s, g) => s + g.length, 0);
   return [
     [`ledger ${ledger}/${snap.protocols.length}`, ledger === snap.protocols.length],
     [`watchlist ${rows.filter((r) => r.watchlist).length}/${snap.watchlist.length}`,

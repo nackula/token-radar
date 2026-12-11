@@ -1,7 +1,5 @@
 "use strict";
-/* The page runs model.js (the file main.ts imports) on the raw snapshot
-   rows: every number recomputed in front of the reader, nothing fetched,
-   and the checksum strip proves this screen is board.json. */
+
 const M = window.RadarModel;
 const R = M.buildRadar(window.SNAPSHOT);
 const S = R.snap, V = R.validation, F = R.fit;
@@ -20,17 +18,14 @@ const pct = (v, d) => (100 * v).toFixed(d == null ? 0 : d) + "%";
 const ageText = (r) => r.parts.ageDays == null ? "unlisted" :
   r.parts.ageDays >= 365 ? (r.parts.ageDays / 365).toFixed(1) + "y" : Math.round(r.parts.ageDays / 30.4) + "mo";
 const badge = (v) => `<span class="v ${v.toLowerCase()}">${v}</span>`;
-/* One set of verdict counts, used by the header, the KPI card, the strip,
-   the button and the notes alike — they cannot disagree on this page. */
+
 const farms = R.rows.filter((r) => r.verdict === "FARM").sort((a, b) => b.farm.net - a.farm.net);
 const counts = { FARM: farms.length,
   MARGINAL: R.rows.filter((r) => r.verdict === "MARGINAL").length,
   SKIP: R.rows.filter((r) => r.verdict === "SKIP").length };
 const signed = (v) => (v > 0 ? "+" : "") + full(v);
+applyScenario();
 
-/* The comparables, plotted: the reason this board looks nothing like a
-   TVL ranking. Dots are the 92 clean live tokens, the line is the fitted
-   curve, the dashed line is mcap = TVL. */
 function scatter(w, h) {
   const xs = R.comps.map((p) => Math.log10(p.tvl_usd)), ys = R.comps.map((p) => Math.log10(p.mcap_usd));
   const x0 = 6.5, x1 = 10.2, y0 = 5.5, y1 = 9.2;
@@ -83,21 +78,20 @@ function header() {
     <div><b>${V.cohort.medianMiss.toFixed(2)}×</b><span>listed-cohort holdout miss (naive ${V.cohort.naive.medianMiss.toFixed(2)}×) · LOO ${V.summary.medianMiss.toFixed(2)}×</span></div>
     <div><b>${R.prop.auc.toFixed(3)}</b><span>odds AUC held-out, Brier ${R.prop.brier.toFixed(3)} · placebo ${R.prop.placeboAuc.toFixed(2)}, slug-length ${R.prop.slugAuc.toFixed(2)} rejected</span></div>
     <div><b>±${R.boot.slopeSe.toFixed(2)}</b><span>bootstrap SE on the ${F.slope.toFixed(2)} slope, ${R.boot.B} refits · median rank range ${Math.round(R.boot.medianWidth)} places</span></div>
-    <div><b class="verdicts">${counts.FARM} FARM · ${counts.MARGINAL} MARGINAL · ${counts.SKIP} SKIP</b><span>$5,000/yr vs T-bills — FARM &gt;$200 &amp; &gt;$20/h, MARGINAL ≥$50 &amp; ≥$5/h</span></div>
+    <div><b class="verdicts">${counts.FARM} FARM · ${counts.MARGINAL} MARGINAL · ${counts.SKIP} SKIP</b><span>${esc(scenText())}</span></div>
     <div><b>${usd(R.rows.reduce((s, r) => s + r.value, 0))}</b><span>total implied EV · ${usd(R.rows.reduce((s, r) => s + r.launchValue, 0))} if all launched</span></div>
   </section>
   <p class="checks">${checks.map(([t, ok]) => `<span class="${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"} ${esc(t)}</span>`).join("")}</p>`;
 }
 
-/* ---------- the board ------------------------------------------------------ */
 const state = { q: "", cat: "", verdict: "", tier: "", chain: "", sort: "rank", dir: 1, farmOnly: false };
 const SORTS = { rank: (r) => r.rank, tvl: (r) => -r.p.tvl_usd, value: (r) => -r.value,
   launch: (r) => -r.launchValue, growth: (r) => -(r.p.change_7d == null ? -999 : r.p.change_7d),
-  propensity: (r) => -r.propensity, net: (r) => -r.farm.net, age: (r) => -(r.parts.ageDays || 0) };
+  propensity: (r) => -r.propensity, net: (r) => -r.live.net, age: (r) => -(r.parts.ageDays || 0) };
 function visible() {
   return R.rows.filter((r) =>
-    (!state.farmOnly || r.verdict === "FARM") &&
-    (!state.cat || r.p.category === state.cat) && (!state.verdict || r.verdict === state.verdict) &&
+    (!state.farmOnly || r.liveVerdict === "FARM") &&
+    (!state.cat || r.p.category === state.cat) && (!state.verdict || r.liveVerdict === state.verdict) &&
     (!state.tier || r.tier === state.tier) && (!state.chain || r.p.chains.includes(state.chain)) &&
     (!state.q || (r.p.name + " " + r.p.category + " " + r.p.chains.join(" ")).toLowerCase().includes(state.q)))
     .sort((a, b) => state.dir * (SORTS[state.sort](a) - SORTS[state.sort](b)) || a.rank - b.rank);
@@ -108,7 +102,7 @@ function controls(n) {
   const cats = [...new Set(R.rows.map((r) => r.p.category))].sort();
   const chains = [...new Set(R.rows.flatMap((r) => r.p.chains))].sort();
   return `<section class="controls">
-  <input id="q" type="search" placeholder="Search protocol, category, chain…" value="${esc(state.q)}">
+  <input id="q" type="search" placeholder="Search…" value="${esc(state.q)}">
   <select id="cat">${options(cats, state.cat, "All categories")}</select>
   <select id="chain">${options(chains, state.chain, "All chains")}</select>
   <select id="tier">${options(["Watchlist", "Early"], state.tier, "Watchlist + early")}</select>
@@ -116,6 +110,9 @@ function controls(n) {
   <select id="sort">${[["rank", "Rank"], ["net", "Farm net $"], ["tvl", "TVL"], ["launch", "Value if launches"], ["propensity", "Odds"], ["growth", "7d growth"], ["age", "Age"]]
     .map(([v, l]) => `<option value="${v}" ${v === state.sort ? "selected" : ""}>Sort: ${l}</option>`).join("")}</select>
   <button id="farm" class="${state.farmOnly ? "on" : ""}">Farm now · ${farms.length}</button>
+  <button id="sandbox" class="${scen.open ? "on" : ""}">Sandbox</button>
+  <button id="compact">Compact</button>
+  <button id="pal">Ctrl-K</button>
   <button id="csv">CSV</button><button id="json">JSON</button>
   <span class="count">${n} of ${R.rows.length} shown</span></section>`;
 }
@@ -131,88 +128,78 @@ function rowHtml(r) {
   <td class="n ${g > 0 ? "up" : g < 0 ? "down" : ""}">${g == null ? "—" : (g > 0 ? "+" : "") + g.toFixed(1) + "%"}</td>
   <td class="n">${ageText(r)}</td>
   <td class="prop"><i style="width:${Math.round(100 * r.propensity)}%"></i><span>${r.propensity.toFixed(2)}</span></td>
-  <td class="n ${r.farm.net > 0 ? "up" : "down"}">${full(r.farm.net)}<small>${full(r.farm.perHour)}/h</small></td>
-  <td>${badge(r.verdict)}</td></tr>`;
+  <td class="n ${r.live.net > 0 ? "up" : "down"}">${full(r.live.net)}<small>${full(r.live.perHour)}/h</small></td>
+  <td>${badge(r.liveVerdict)}<button class="cmp ${compared.includes(r.p.slug) ? "on" : ""}" data-cmp="${esc(r.p.slug)}" title="Compare (up to 3)">⇄</button></td></tr>`;
 }
-/* The answer before the table: the top FARM verdicts by net dollars, each
-   one a link to its full arithmetic. Same counts as everywhere else. */
+
 function farmStrip() {
   return `<p class="farmstrip"><b>Farm now:</b> ${farms.slice(0, 5).map((r) =>
-    `<a href="?detail=${encodeURIComponent(r.p.slug)}">${esc(r.p.name)}</a> ${full(r.farm.net)}/yr`).join(" · ")}
+    `<a href="?detail=${encodeURIComponent(r.p.slug)}">${esc(r.p.name)}</a> ${full(r.live.net)}/yr`).join(" · ") || "none clear the bar at these settings"}
   <button id="stripfarm">→ all ${counts.FARM} FARM</button>
-  <span class="muted">(net at $5,000 vs T-bills, after carry, fees, gas)</span></p>`;
+  <span class="muted">(net at ${full(scen.capital)}, ${scen.pool}% pool, ${scen.hurdle}% T-bills, after carry, fees, gas)</span></p>`;
 }
-function boardHtml() {
+function boardHtml() {  return `<div id="above">${header() + controls(visible().length)}</div>${sandboxHtml()}<div id="below">${belowHtml()}</div>`;
+}
+function belowHtml() {
   const rows = visible();
-  return header() + controls(rows.length) + farmStrip() + `<table class="board"><thead><tr>
+  return farmStrip() + compareHtml() + `<table class="board"><thead><tr>
   ${[["rank", "# · P10–P90"], ["", "Protocol — click any row for the full arithmetic"], ["tvl", "TVL"], ["value", "Implied EV"],
-     ["launch", "If launches · P25–P75"], ["growth", "7d"], ["age", "Tokenless"], ["propensity", "Odds"], ["net", "Farm net, $5k/yr"], ["", "Verdict"]]
+     ["launch", "If launches · P25–P75"], ["growth", "7d"], ["age", "Tokenless"], ["propensity", "Odds"], ["net", `Farm net, ${full(scen.capital)}/yr`], ["", "Verdict ⇄"]]
     .map(([k, l]) => `<th ${k ? `data-sort="${k}" class="sortable"` : ""}>${l}${state.sort === k ? " ▾" : ""}</th>`).join("")}
-  </tr></thead><tbody>${rows.map(rowHtml).join("") || '<tr><td colspan="10" class="empty">Nothing matches. Clear a filter — the ledger above still sums to ' + S.protocols.length + ".</td></tr>"}</tbody></table>`
+  </tr></thead><tbody>${rows.map(rowHtml).join("") || '<tr><td colspan="10" class="empty">Nothing matches; ledger still sums to ' + S.protocols.length + ".</td></tr>"}</tbody></table>`
   + method();
 }
 
-/* ---------- methodology, with the measured numbers in it ------------------ */
 function method() {
   const order = ["ranked", "live", "product", "parent", "version", "wrapped", "exchange"];
   return `<section class="method">
-  <h2>How to read this, and how it was checked</h2>
+  <h2>How it was checked</h2>
   <div class="cols">
-  <article><h3>1 · The ledger — nobody quietly dropped</h3>
+  <article><h3>1 · The ledger</h3>
   <table>${order.filter((k) => R.groups[k]).map((k) => `<tr><td class="n"><b>${R.groups[k].length}</b></td><td>${esc(M.LEDGER_LABELS[k])}</td></tr>`).join("")}
   <tr><td class="n"><b>${S.protocols.length}</b></td><td>the snapshot, exactly</td></tr></table>
-  <p>The house rule: TVL ≥ ${usd(S.floor_usd)}, no token recorded, no parent, not a Bridge / Canonical Bridge /
-  Liquid Staking / Liquid Restaking / Restaked BTC / CEX, no version marker, no wrapped-staked-staking word, no
-  exchange name. Only the parent is invisible in the snapshot — so the ${R.groups.parent.length} protocols above the
-  floor that pass everything visible yet sit off the watchlist must have one:
-  ${R.groups.parent.map((p) => esc(p.name)).join(", ")}. A sleeve is not a launch, so they are set aside, not ranked.
-  Below the floor that deduction is impossible, and the board says so rather than guessing.
-  "No token recorded" is DefiLlama's record on ${S.as_of}, never proof none exists.</p></article>
+  <p>House rule: TVL ≥ ${usd(S.floor_usd)}, no token, no parent, no bridge/staked/CEX product, version
+  marker or exchange name (model.js lists them). Only the parent is invisible — so the
+  ${R.groups.parent.length} above the floor passing everything visible yet off the watchlist must have one:
+  ${R.groups.parent.map((p) => esc(p.name)).join(", ")}. Below the floor that deduction is impossible.
+  "No token recorded" is DefiLlama's ${S.as_of} record, never proof none exists.</p></article>
 
-  <article><h3>2 · Value if it launches — every term tested twice</h3>
-  <p><code>exp(${F.intercept.toFixed(2)} + ${F.slope.toFixed(3)}·ln TVL + group)</code> on ${F.n} clean live-token
-  comparables (one −1 sentinel dropped). Group = median log residual of four broad families
-  (yield / credit / trading / other), shrunk n/(n+6). A term is kept only if log-MAE falls in
-  <b>both</b> leave-one-out (refit ${F.n} times) and the listed-cohort walk-forward (${V.cohort.dated} dated,
-  fit the earliest ${V.cohort.seed}, price each of the ${V.cohort.tested} later listings from ${V.cohort.from}
-  with only what preceded it), with no median worse by &gt;10%. Growth and age failed that bar here,
-  so they enter through the odds instead, where they earn it.</p>
+  <article><h3>2 · Value — every term tested twice</h3>
+  <p><code>exp(${F.intercept.toFixed(2)} + ${F.slope.toFixed(3)}·ln TVL + group)</code>, ${F.n} clean comparables;
+  group = four families' median log residual, shrunk n/(n+6). Kept only if log-MAE falls in
+  <b>both</b> leave-one-out and the cohort walk-forward (${V.cohort.dated} dated, earliest ${V.cohort.seed}
+  fit, ${V.cohort.tested} later listings from ${V.cohort.from} priced from what preceded them), no median
+  &gt;10% worse. Growth and age failed here; they enter the odds.</p>
   <table><tr><th>Term</th><th>LOO miss · MAE</th><th>Cohort miss · MAE</th></tr>
   ${V.variants.map((v) => `<tr><td>${esc(v.label)}<small>${esc(v.note)}</small></td><td class="n">${v.loo.medianMiss.toFixed(2)}× · ${v.loo.maeLog.toFixed(3)}</td><td class="n">${v.cohort.medianMiss.toFixed(2)}× · ${v.cohort.maeLog.toFixed(3)}</td></tr>`).join("")}
   <tr class="naive"><td>naive median mcap/TVL (${F.medianRatio.toFixed(2)}× TVL)<small>what a TVL board claims</small></td>
   <td class="n">${V.naive.medianMiss.toFixed(2)}× · ${V.naive.maeLog.toFixed(3)}</td><td class="n">${V.cohort.naive.medianMiss.toFixed(2)}× · ${V.cohort.naive.maeLog.toFixed(3)}</td></tr></table>
-  <p>Honestly: most of a token's value is not in this snapshot. Every row carries its
-  ${V.bandLo.toFixed(2)}–${V.bandHi.toFixed(1)}× P25–P75 band (${pct(V.covered)} held-out coverage) and a bootstrap rank
-  range: ${R.boot.B} resamples of the ${R.prop.n} clean peers, odds and curve refit together — slope
-  ${F.slope.toFixed(3)} ± ${R.boot.slopeSe.toFixed(3)} (P10–P90 ${R.boot.slopeLo.toFixed(2)}–${R.boot.slopeHi.toFixed(2)}),
-  median rank range ${Math.round(R.boot.medianWidth)} places wide. This board is not precise, and says so per row.
-  Cohort caveat: same-day TVL/mcap — old curves on new protocols, not foresight.</p></article>
+  <p>Most of a token's value is not in this snapshot: every row carries its
+  ${V.bandLo.toFixed(2)}–${V.bandHi.toFixed(1)}× P25–P75 band (${pct(V.covered)} coverage) and bootstrap rank range
+  (${R.boot.B} resamples of ${R.prop.n} peers, slope ${F.slope.toFixed(3)} ± ${R.boot.slopeSe.toFixed(3)},
+  median range ${Math.round(R.boot.medianWidth)} places). Cohort = same-day TVL/mcap, not foresight.</p></article>
 
   <article><h3>3 · Odds — held out, placebos shown</h3>
-  <p>Logistic on ${R.prop.n} clean peers (${R.prop.live} already record a token = 1, tokenless = 0; version sleeves
-  excluded, they are easy rows that inflate AUC and are never ranked). Features: log TVL, years
-  tokenless and its post-2-year hinge, clamped 7d growth, shrunk category and chain live-rates
-  (train-only, own row left out), unlisted-age flag. 10-fold held-out AUC <b>${R.prop.auc.toFixed(3)}</b>,
-  Brier ${R.prop.brier.toFixed(3)} vs ${R.prop.baseBrier.toFixed(3)} base; label-shuffled placebo ${R.prop.placeboAuc.toFixed(3)}
-  (mean of 20), <b>slug-length placebo ${R.prop.slugAuc.toFixed(3)} alone and ${R.prop.slugPlusAuc.toFixed(3)} added — rejected</b>.
-  "Family already has a token" leaked across folds and failed family-group CV, so it is a row flag,
-  never a coefficient. Odds mean "looks overdue", not a 12-month probability — hence the 0.6 haircut
-  in every EV dollar.</p>
+  <p>Logistic, ${R.prop.n} clean peers (${R.prop.live} live = 1; sleeves excluded, they inflate AUC).
+  Log TVL, age + post-2y hinge, clamped growth, shrunk category/chain rates (train-only, own row
+  out), unlisted flag. 10-fold AUC <b>${R.prop.auc.toFixed(3)}</b>, Brier ${R.prop.brier.toFixed(3)} vs
+  ${R.prop.baseBrier.toFixed(3)} base; shuffled ${R.prop.placeboAuc.toFixed(3)}, <b>slug-length ${R.prop.slugAuc.toFixed(3)}
+  alone, ${R.prop.slugPlusAuc.toFixed(3)} added — rejected</b>. Family-token leaked and failed group CV: a flag,
+  never a coefficient. Odds = "looks overdue", hence 0.6.</p>
   <table><tr><th>Decile</th>${R.prop.deciles.map((d, i) => `<th>${i + 1}</th>`).join("")}</tr>
   <tr><td>predicted</td>${R.prop.deciles.map((d) => `<td class="n">${d.predicted.toFixed(2)}</td>`).join("")}</tr>
   <tr><td>actual</td>${R.prop.deciles.map((d) => `<td class="n">${d.actual.toFixed(2)}</td>`).join("")}</tr></table>
   <h3>4 · Farm verdicts, costed against T-bills</h3>
-  <p>Pool 5% of value-if-launches (odds applied once, never twice) · eligible 25% of TVL · active
-  wallet 1.5× · chance = 0.6 × odds · 0.3% in and out · gas by chain on the cheapest chain it runs on,
-  transactions and gas allocated per step. Hurdle: 4%/yr T-bills minus assumed protocol yield
-  (vaults ~4.5%, lending 4.2%, RWA 4%, basis 5%, CDP 1%, DEX LP 2% after IL, 0% margin/inventory).
-  <b>FARM &gt;$200 and &gt;$20/h (${counts.FARM}); MARGINAL ≥$50 and ≥$5/h (${counts.MARGINAL})</b> — $50 is 1% of the
-  $5,000, below it model error swallows the signal; the rest SKIP (${counts.SKIP}). Arithmetic, not advice.</p></article>
-  </div><footer>Token Ledger · sealed ${S.as_of} snapshot (${esc(S.source)}) · model.js is the whole model,
-  shared by this page and board.json · deterministic: seeded bootstrap, folds by slug hash.</footer></section>`;
+  <p>Pool 5% of value-if-launches (odds once) · eligible 25% of TVL · active 1.5× ·
+  chance 0.6×odds · 0.3% in/out · gas on its cheapest chain, per step. Hurdle 4% T-bills minus
+  assumed yield (vaults 4.5%, lending 4.2%, RWA 4%, basis 5%, CDP 1%, DEX LP 2% after IL, 0% margin).
+  <b>FARM &gt;$200 &amp; &gt;$20/h (${baseCounts.FARM}); MARGINAL ≥$50 &amp; ≥$5/h (${baseCounts.MARGINAL})</b>; SKIP
+  ${baseCounts.SKIP}. Sandbox re-prices all ${R.rows.length} at your capital/pool/hurdle (bars 4%/1% of
+  capital, hourly fixed); ⇄ compares three, Ctrl-K jumps. Arithmetic, not advice.</p></article>
+  </div><footer>Sealed ${S.as_of} snapshot (${esc(S.source)}) · model.js shared by page and
+  board.json · seeded bootstrap, folds by slug hash.</footer></section>`;
 }
 
-/* ---------- one protocol, all the arithmetic ------------------------------- */
 function detail(r) {
   const p = r.p, q = r.parts, f = r.farm;
   const step = (label, math, out) => `<tr><td>${label}</td><td class="mono">${math}</td><td class="n"><b>${out}</b></td></tr>`;
@@ -230,17 +217,16 @@ function detail(r) {
   <div class="cols two">
   <article><h3>How the implied value is built</h3><table class="arith">
   ${step("Comparable curve", `exp(${F.intercept.toFixed(2)} + ${F.slope.toFixed(3)}·ln ${full(p.tvl_usd)})`, usd(q.curve))}
-  ${step(`Group: ${esc(q.group)}`, `median residual of ${q.groupN} live comps, shrunk ${q.groupN}/${q.groupN + 6} — the only term that passed both held-out tests`, "× " + q.groupFactor.toFixed(3))}
+  ${step(`Group: ${esc(q.group)}`, `median residual of ${q.groupN} live comps, shrunk ${q.groupN}/${q.groupN + 6} — only term passing both tests`, "× " + q.groupFactor.toFixed(3))}
   ${step("Value if it launches", `${(r.launchValue / p.tvl_usd).toFixed(3)}× TVL · P25–P75 ${usd(r.launchValue * V.bandLo)} – ${usd(r.launchValue * V.bandHi)}`, usd(r.launchValue))}
-  ${step("Odds (7 features)", `log TVL, ${q.ageDays == null ? "unlisted age" : q.ageDays + " days tokenless"}, 7d ${p.change_7d == null ? "unreported" : p.change_7d.toFixed(1) + "%"}, category + chain rates — growth and age live here`, r.propensity.toFixed(3))}
+  ${step("Odds (7 features)", `log TVL, ${q.ageDays == null ? "unlisted age" : q.ageDays + " days tokenless"}, 7d ${p.change_7d == null ? "unreported" : p.change_7d.toFixed(1) + "%"}, category + chain rates`, r.propensity.toFixed(3))}
   ${step("Haircut", "odds are \"overdue-looking\", not a 12-month probability", "× 0.6")}
   <tr class="total"><td>Implied expected value</td><td class="mono">rank ${r.rankLo}–${r.rankHi} in ${R.boot.B} refits</td><td class="n">${full(r.value)}</td></tr></table>
   <p class="muted">Held out: LOO miss ${V.summary.medianMiss.toFixed(2)}×, cohort ${V.cohort.medianMiss.toFixed(2)}× vs ${V.cohort.naive.medianMiss.toFixed(2)}× naive;
-  odds AUC ${R.prop.auc.toFixed(3)}. Treat the band and the rank range as the answer, the point as its label.</p>
+  odds AUC ${R.prop.auc.toFixed(3)}. Band + range are the answer.</p>
   <h3>Nearest live comparables</h3>
-  <p class="muted">Selection rule: same category first, then smallest log-TVL distance
-  |ln(TVL<sub>comp</sub> / TVL<sub>row</sub>)|; fewer than five in the category and the nearest
-  tokens of any category fill the remaining places.</p>
+  <p class="muted">Same category first, then smallest |ln(TVL<sub>comp</sub>/TVL<sub>row</sub>)|;
+  nearest of any category fill the rest.</p>
   <table><tr><th>Protocol</th><th>TVL</th><th>Mcap</th><th>×TVL</th><th>LOO miss</th></tr>
   ${r.comps.map((c) => `<tr><td>${esc(c.name)}<small>${esc(c.category)}</small></td><td class="n">${usd(c.tvl)}</td>
     <td class="n">${usd(c.mcap)}</td><td class="n">${c.ratio.toFixed(2)}×</td><td class="n">${c.miss.toFixed(1)}×</td></tr>`).join("")}</table></article>
@@ -256,14 +242,12 @@ function detail(r) {
   ${step("Carry vs T-bills", esc(M.carryText(f)), signed(-f.carry))}
   <tr class="total"><td>Net · ${f.hours} hours</td><td class="mono">${full(f.perHour)}/hour → ${r.verdict}</td><td class="n">${full(f.net)}</td></tr></table>
   <h3>Sensitivity — net $ by pool and capital</h3>
-  <table><tr><th></th><th>$1,000</th><th>$5,000</th><th>$25,000</th></tr>${grid}</table>
-  <p class="muted">If the verdict only works in the bottom-right cell, it does not work.</p></article>
+  <table><tr><th></th><th>$1,000</th><th>$5,000</th><th>$25,000</th></tr>${grid}</table></article>
   </div>
   <section class="plan"><h3>The plan for ${esc(p.name)}, specifically</h3>
   <ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></section>`;
 }
 
-/* ---------- wiring ---------------------------------------------------------- */
 function download(name, text, type) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
@@ -273,6 +257,9 @@ function render() {
   const one = R.rows.find((r) => r.p.slug === slug);
   app.innerHTML = one ? detail(one) : boardHtml();
   if (one) { document.getElementById("back").onclick = (e) => { e.preventDefault(); history.pushState({}, "", location.pathname); render(); }; return; }
+  wireSandbox(); wireBoard();
+}
+function wireBoard() {
   const on = (id, ev, fn) => document.getElementById(id).addEventListener(ev, fn);
   on("q", "input", (e) => { state.q = e.target.value.toLowerCase(); const at = e.target.selectionStart; render();
     const q = document.getElementById("q"); q.focus(); q.setSelectionRange(at, at); });
@@ -280,10 +267,16 @@ function render() {
     on(id, "change", (e) => { state[id] = e.target.value; state.dir = 1; render(); });
   on("farm", "click", () => { state.farmOnly = !state.farmOnly; if (state.farmOnly) state.sort = "net"; render(); });
   on("stripfarm", "click", () => { state.farmOnly = true; state.sort = "net"; render(); });
+  on("sandbox", "click", () => { scen.open = !scen.open; render(); });
+  on("compact", "click", () => document.body.classList.toggle("compact"));
+  on("pal", "click", openPalette);
+  const clear = document.getElementById("cmpclear");
+  if (clear) clear.onclick = () => { compared.length = 0; render(); };
+  document.querySelectorAll("[data-cmp]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); toggleCompare(b.dataset.cmp); });
   on("csv", "click", () => download("token-ledger.csv",
-    "rank,slug,name,category,tvl_usd,implied_value_usd,propensity,farm_net_5k,verdict\n" +
+    "rank,slug,name,category,tvl_usd,implied_value_usd,propensity,farm_net_scenario,verdict\n" +
     visible().map((r) => [r.rank, r.p.slug, JSON.stringify(r.p.name), JSON.stringify(r.p.category), r.p.tvl_usd,
-      r.value, r.propensity.toFixed(3), Math.round(r.farm.net), r.verdict].join(",")).join("\n"), "text/csv"));
+      r.value, r.propensity.toFixed(3), Math.round(r.live.net), r.liveVerdict].join(",")).join("\n"), "text/csv"));
   on("json", "click", () => download("token-ledger.json", JSON.stringify({ as_of: S.as_of,
     checksum: R.checksum, rows: visible().map((r) => R.board[r.rank - 1]) }, null, 2), "application/json"));
   document.querySelectorAll("th.sortable").forEach((th) => th.onclick = () => {

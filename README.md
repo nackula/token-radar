@@ -66,6 +66,15 @@ Katana DEX $762/yr. Each detail: value × odds arithmetic, comparables
 with LOO misses, pool/share/gas/fees/carry/net/$-per-hour, 3×3
 sensitivity, six costed steps. Sort, search, filters, CSV/JSON. No network.
 
+**Sandbox, compare, palette.** Sliders for capital ($1,000–$25,000), airdrop
+pool (2–10%) and T-bill hurdle (0–8%) re-price every verdict, net and $/hour
+live through the same `farmMath` — value, odds and ranks never move, and the
+defaults reproduce the board exactly. Dollar bars scale with capital (FARM
+>4% of it, MARGINAL ≥1%); the $20/h and $5/h bars do not, because the hours
+are the same however much you park. ⇄ compares up to three protocols side by
+side (value × odds, rank range, farm net, costed steps) at the current
+sandbox; Ctrl-K jumps to any protocol or action; Compact densifies the board.
+
 ## Layout
 
 - `dashboard/model.js` — the whole model. `main.ts` imports it to write
@@ -75,6 +84,8 @@ sensitivity, six costed steps. Sort, search, filters, CSV/JSON. No network.
   searchable, filterable by category/chain/tier/verdict, a "Farm now"
   view, CSV/JSON export, and a detail view with the full arithmetic,
   nearest comparables, farm economics and a protocol-specific plan.
+- `dashboard/features.js` — sandbox sliders, compare tray, Ctrl-K palette,
+  compact mode. It re-prices `farmMath` only; the model never re-runs there.
 - `screenshots/*.png.b64` — one line of base64 each (this repo's push route
   carries UTF-8 text); `main.ts` decodes them into real PNGs.
 - `vendor/makefun-board.ts` — the kit's dossier library, untouched.
